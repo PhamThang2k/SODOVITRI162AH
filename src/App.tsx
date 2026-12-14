@@ -4,8 +4,8 @@
  */
 
 import React, { useState, useEffect, useRef } from 'react';
-import { Anchor, Search, QrCode, Check, UserCheck, Users } from 'lucide-react';
-import { QRCodeSVG } from 'qrcode.react';
+import { Anchor, Search, Check, UserCheck, Users } from 'lucide-react';
+import * as XLSX from 'xlsx';
 
 interface Guest {
   id: string;
@@ -74,7 +74,7 @@ const DEFAULT_GUESTS: Guest[] = [
 
 export default function App() {
   const [guests, setGuests] = useState<Guest[]>(() => {
-    const saved = localStorage.getItem('brigade162_guests_v10');
+    const saved = localStorage.getItem('brigade162_guests_v12');
     if (saved) {
       try { return JSON.parse(saved); } catch (e) { return DEFAULT_GUESTS; }
     }
@@ -113,7 +113,7 @@ export default function App() {
   }, [selectedId, guests]);
 
   useEffect(() => {
-    localStorage.setItem('brigade162_guests_v10', JSON.stringify(guests));
+    localStorage.setItem('brigade162_guests_v12', JSON.stringify(guests));
   }, [guests]);
 
   useEffect(() => {
@@ -211,7 +211,7 @@ export default function App() {
       return g;
     });
     setGuests(updated);
-    alert('Đã xác nhận tham gia thành công!');
+    alert('Đã xác nhận thành công!');
 
     if (spreadsheetId) {
       await createOrSyncGoogleSheet(updated);
@@ -221,13 +221,13 @@ export default function App() {
   return (
     <div className="min-h-screen bg-slate-900 text-slate-100 flex flex-col font-sans relative overflow-x-hidden">
       
-      {/* Background with Bronze Drum (Trống đồng) motif image */}
+      {/* Background with Bronze Drum motif image */}
       <div 
         className="absolute inset-0 z-0 opacity-25 pointer-events-none bg-cover bg-center bg-no-repeat"
         style={{ backgroundImage: `url('/public/assets/aistudio/image_5759ce4b.png')` }}
       ></div>
 
-      {/* Clean Header: Logo and Subtitle */}
+      {/* Clean Header */}
       <header className="bg-white/95 backdrop-blur border-b border-blue-200 shadow-sm px-4 py-3 sticky top-0 z-50">
         <div className="max-w-4xl mx-auto flex items-center gap-3">
           <div className="w-10 h-10 md:w-11 md:h-11 rounded-2xl bg-gradient-to-br from-blue-600 to-indigo-700 flex items-center justify-center text-white font-bold shadow-md shadow-blue-500/20 shrink-0">
@@ -247,7 +247,6 @@ export default function App() {
       {/* Main Content Area */}
       <main className="flex-1 max-w-4xl w-full mx-auto px-4 py-6 md:py-8 space-y-6 relative z-10">
         
-        {/* Step 1: Thư mời thủ trưởng & Gõ để chọn tên từ danh sách */}
         <div className="bg-white/95 backdrop-blur border-2 border-blue-300 rounded-3xl p-5 md:p-8 shadow-2xl relative overflow-hidden space-y-6">
           <div className="absolute top-0 left-0 w-full h-1.5 bg-gradient-to-r from-blue-500 via-indigo-600 to-blue-700"></div>
 
@@ -256,7 +255,7 @@ export default function App() {
               THƯ MỜI THỦ TRƯỞNG & ĐẠI BIỂU
             </span>
             <p className="text-xs text-slate-600 font-medium">
-              Vui lòng gõ tên hoặc chức vụ vào ô bên dưới để chọn tên của bạn từ danh sách:
+              MỜI THỦ TRƯỞNG CHỌN TÊN TỪ DANH SÁCH CỦA BAN TỔ CHỨC:
             </p>
           </div>
 
@@ -305,7 +304,7 @@ export default function App() {
             )}
           </div>
 
-          {/* Step 2: Sau khi chọn xong hiển thị Tên, Cấp bậc, Chức vụ */}
+          {/* Selected Guest Details */}
           {currentGuest ? (
             <div className="bg-gradient-to-br from-blue-50 via-indigo-50/70 to-blue-50 border-2 border-blue-300 rounded-2xl p-6 text-center space-y-2 animate-fadeIn shadow-inner">
               <span className="text-[11px] font-extrabold text-blue-800 uppercase tracking-widest block">Đại biểu đã chọn</span>
@@ -319,11 +318,11 @@ export default function App() {
             </div>
           )}
 
-          {/* Step 3: Hiện xuống bên dưới Xác nhận tham gia */}
+          {/* RSVP Section */}
           {currentGuest && (
             <div className="bg-blue-50/80 border-2 border-blue-200 rounded-2xl p-5 md:p-6 shadow-inner space-y-5 animate-fadeIn">
               <div className="flex items-center gap-2 text-blue-950 text-xs font-bold uppercase tracking-wider">
-                <UserCheck className="w-5 h-5 text-blue-600" /> Xác Nhận Tham Gia Lễ Đón Nhận
+                <UserCheck className="w-5 h-5 text-blue-600" /> Xác Nhận Tham Gia
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -408,7 +407,7 @@ export default function App() {
                 className="w-full py-3.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-black text-xs shadow-lg shadow-blue-500/25 transition-transform active:scale-95 flex items-center justify-center gap-2"
               >
                 <Check className="w-4 h-4 stroke-[3]" />
-                <span>Xác Nhận Tham Gia</span>
+                <span>Xác Nhận</span>
               </button>
             </div>
           )}
