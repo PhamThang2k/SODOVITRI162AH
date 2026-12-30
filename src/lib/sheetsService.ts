@@ -48,6 +48,123 @@ export interface LoadedSheetData {
   rawRowCount: number;
 }
 
+export const DEFAULT_SPREADSHEET_ID = '1u32nVYPtzmFcMxWQKuE3Z7iulqxAJ6LFXZHFMGAGynU';
+
+export interface BackendSyncStatus {
+  configured: boolean;
+  defaultSpreadsheetId: string;
+}
+
+export interface SubmitRsvpBackendPayload {
+  spreadsheetId?: string;
+  sheetTitle?: string;
+  rowNumber: number;
+  guestName: string;
+  fullName?: string;
+  rsvp: 'yes' | 'no';
+  lateMinutes: number;
+  note: string;
+}
+
+export interface SubmitRsvpBackendResult {
+  ok: boolean;
+  configured?: boolean;
+  rowNumber?: number;
+  sheetTitle?: string;
+  updatedAt?: string;
+  error?: string;
+}
+
+export async function fetchBackendSyncStatus(): Promise<BackendSyncStatus> {
+  try {
+    const res = await fetch('/api/rsvp?statusOnly=1', { cache: 'no-store' });
+    if (!res.ok) {
+      return { configured: false, defaultSpreadsheetId: DEFAULT_SPREADSHEET_ID };
+    }
+    const data = await res.json();
+    return {
+      configured: Boolean(data?.configured),
+      defaultSpreadsheetId:
+        typeof data?.defaultSpreadsheetId === 'string' && data.defaultSpreadsheetId.trim()
+          ? data.defaultSpreadsheetId.trim()
+          : DEFAULT_SPREADSHEET_ID,
+    };
+  } catch {
+    return { configured: false, defaultSpreadsheetId: DEFAULT_SPREADSHEET_ID };
+  }
+}
+
+export async function loadGuestsFromBackend(
+  spreadsheetId?: string,
+  sheetTitle?: string
+): Promise<(LoadedSheetData & { sheetTitle: string; spreadsheetId: string }) | null> {
+  try {
+    const params = new URLSearchParams();
+    if (spreadsheetId) params.set('spreadsheetId', extractSpreadsheetId(spreadsheetId));
+    if (sheetTitle) params.set('sheetTitle', sheetTitle);
+    const qs = params.toString();
+    const res = await fetch(qs ? `/api/rsvp?${qs}` : '/api/rsvp', { cache: 'no-store' });
+    if (!res.ok) return null;
+    const data = await res.json();
+    if (!data?.ok || !Array.isArray(data.rows)) return null;
+    const parsed = parseSheetRows(data.rows as string[][]);
+    return {
+      ...parsed,
+      sheetTitle: typeof data.sheetTitle === 'string' ? data.sheetTitle : '',
+      spreadsheetId:
+        typeof data.spreadsheetId === 'string' && data.spreadsheetId
+          ? data.spreadsheetId
+          : spreadsheetId || DEFAULT_SPREADSHEET_ID,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function submitGuestRsvpToBackend(
+  payload: SubmitRsvpBackendPayload
+): Promise<SubmitRsvpBackendResult> {
+  try {
+    const res = await fetch('/api/rsvp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const text = await res.text();
+    let data: any = null;
+    try {
+      data = text ? JSON.parse(text) : null;
+    } catch {
+      data = null;
+    }
+    if (!res.ok || !data?.ok) {
+      return {
+        ok: false,
+        configured: typeof data?.configured === 'boolean' ? data.configured : undefined,
+        error:
+          typeof data?.error === 'string' && data.error
+            ? data.error
+            : `Không thể đồng bộ lên Google Sheets (${res.status}).`,
+      };
+    }
+    return {
+      ok: true,
+      configured: true,
+      rowNumber: typeof data.rowNumber === 'number' ? data.rowNumber : payload.rowNumber,
+      sheetTitle: typeof data.sheetTitle === 'string' ? data.sheetTitle : payload.sheetTitle,
+      updatedAt: typeof data.updatedAt === 'string' ? data.updatedAt : '',
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error:
+        err instanceof Error
+          ? `Lỗi mạng khi đồng bộ Google Sheets: ${err.message}`
+          : 'Lỗi mạng khi đồng bộ Google Sheets.',
+    };
+  }
+}
+
 export const REQUIRED_ATTENDANCE_COLUMNS = {
   yes: 'Có tham gia',
   no: 'Không tham gia',
