@@ -7,6 +7,8 @@ export interface SheetGuest {
   fullName?: string;
   title: string;
   unit: string;
+  inviteLevel?: string;
+  region?: string;
   rsvp: 'yes' | 'no' | 'pending';
   lateMinutes: number;
   note: string;
@@ -32,6 +34,7 @@ export interface SheetColumnMap {
   nameIdx: number;
   titleIdx: number;
   unitIdx: number;
+  inviteLevelIdx: number;
   yesIdx: number;
   noIdx: number;
   lateIdx: number;
@@ -328,6 +331,14 @@ export function detectColumns(headers: string[]): {
       h.includes('organization')
   );
 
+  const inviteLevelIdx = findIndex(
+    (h) =>
+      h.includes('cap moi') ||
+      h.includes('don vi moi') ||
+      h.includes('nguon moi') ||
+      h.includes('invite level')
+  );
+
   const noIdx = findIndex(
     (h) => h.includes('khong tham gia') || h.includes('vang') || h.includes('absent')
   );
@@ -379,6 +390,7 @@ export function detectColumns(headers: string[]): {
       nameIdx: resolvedNameIdx,
       titleIdx,
       unitIdx,
+      inviteLevelIdx,
       yesIdx,
       noIdx,
       lateIdx,
@@ -927,6 +939,7 @@ export function parseSheetRows(rows: string[][]): LoadedSheetData {
         nameIdx: 1,
         titleIdx: 2,
         unitIdx: 3,
+        inviteLevelIdx: -1,
         yesIdx: -1,
         noIdx: -1,
         lateIdx: -1,
@@ -1064,6 +1077,7 @@ function parseNonEmptySheetRows(rows: string[][]): LoadedSheetData {
   }
 
   const guests: SheetGuest[] = [];
+  let currentRegion = '';
   for (let i = headerRowIndex + 1; i < rows.length; i++) {
     const row = rows[i] || [];
     const rawSalutation =
@@ -1071,6 +1085,27 @@ function parseNonEmptySheetRows(rows: string[][]): LoadedSheetData {
     const rawRank =
       columnMap.rankIdx !== -1 ? String(row[columnMap.rankIdx] ?? '').trim() : '';
     const rawName = String(row[columnMap.nameIdx] ?? '').trim();
+
+    // Track section/region heading (e.g. "I. KHU VỰC 1: 106 ĐẠI BIỂU (...)" -> "I. KHU VỰC 1")
+    if (rawName && /^[IVXLCDM]+\s*[.)]\s+/i.test(rawName)) {
+      const normHeading = normalizeHeader(rawName);
+      if (
+        normHeading.includes('khu vuc') ||
+        rawName.includes(':') ||
+        /\d+\s*(đại biểu|khách|người)/i.test(rawName)
+      ) {
+        const shortLabel = rawName
+          .replace(/[\r\n]+/g, ' ')
+          .replace(/\s+/g, ' ')
+          .split(/[:(]/)[0]
+          .trim();
+        if (shortLabel) {
+          currentRegion = shortLabel;
+        }
+        continue;
+      }
+    }
+
     const sheetTitleCol =
       columnMap.titleIdx !== -1
         ? String(row[columnMap.titleIdx] ?? '').replace(/[\r\n]+/g, ' ').replace(/\s+/g, ' ').trim()
@@ -1078,6 +1113,10 @@ function parseNonEmptySheetRows(rows: string[][]): LoadedSheetData {
     const unit =
       columnMap.unitIdx !== -1
         ? String(row[columnMap.unitIdx] ?? '').replace(/[\r\n]+/g, ' ').replace(/\s+/g, ' ').trim()
+        : '';
+    const inviteLevel =
+      columnMap.inviteLevelIdx !== -1
+        ? String(row[columnMap.inviteLevelIdx] ?? '').replace(/[\r\n]+/g, ' ').replace(/\s+/g, ' ').trim()
         : '';
 
     const { titlePart } = splitNameAndTitle(rawName);
@@ -1127,6 +1166,8 @@ function parseNonEmptySheetRows(rows: string[][]): LoadedSheetData {
       fullName,
       title: mergedTitle,
       unit,
+      inviteLevel,
+      region: currentRegion,
       rsvp,
       lateMinutes: rsvp === 'yes' ? lateMinutes : 0,
       note,

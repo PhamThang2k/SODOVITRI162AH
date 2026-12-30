@@ -26,10 +26,10 @@ Tài liệu này hướng dẫn kích hoạt tính năng: **khi bất kỳ khác
    - Màn hình cảm ơn hiện rõ trạng thái **"Đã đồng bộ lên Google Sheets"**.
 4. **Giao diện Quản trị viên** (`src/components/SheetConfigDrawer.tsx`, mở bằng biểu tượng ổ khóa góc dưới hoặc `?admin=1`):
    - Đăng nhập bằng mật khẩu quản trị **`pct162`** (xác thực phía máy chủ qua `/api/admin/login`, không bắt buộc đăng nhập Google; có thể đổi bằng biến `ADMIN_PASSCODE` trên Vercel).
-   - Hiện ngay thanh tiến độ `%` đã xác nhận, **trạng thái bật/tắt** đồng bộ tự động cho khách mời.
-   - Biến 5 ô thống kê (`Tổng`, `Tham gia`, `Vắng`, `Muộn`, `Chưa XN`) thành **bộ lọc bấm được**.
-   - Hiện **danh sách xác nhận trực tiếp trên Web** (tìm theo tên/chức vụ/ghi chú, lọc theo trạng thái, xem số phút muộn, ghi chú và thời gian cập nhật).
-   - Có nút **Tải lại dữ liệu** và **Mở trên Google Sheets** ngay đầu trang; phần đổi link Sheet / đăng nhập Google nằm gọn trong mục **Cài đặt nâng cao**.
+   - Chia **3 tab rõ ràng**:
+     - **Tổng hợp**: thanh tiến độ `%`, 5 ô KPI bấm lọc, bảng tổng hợp theo **Cấp mời** (`Quân chủng`, `Vùng`, `Lữ đoàn`), bảng tổng hợp theo **Khu vực** (`I. KHU VỰC 1` → `V. KHU VỰC 5`), danh sách **Mới xác nhận gần đây**, nút **Xuất Excel (`.xlsx`)** 4 sheet, tự làm mới mỗi **30 giây**.
+     - **Danh sách**: tìm kiếm theo tên/chức vụ/khu vực/cấp mời/ghi chú, lọc kết hợp theo trạng thái + Khu vực + Cấp mời.
+     - **Cài đặt**: đổi link Sheet, chọn Tab hoặc kết nối Google tùy chọn.
 
 ---
 
@@ -39,7 +39,7 @@ Tài liệu này hướng dẫn kích hoạt tính năng: **khi bất kỳ khác
 
 1. Mở Google Sheet:
    https://docs.google.com/spreadsheets/d/1u32nVYPtzmFcMxWQKuE3Z7iulqxAJ6LFXZHFMGAGynU/edit
-2. Trên thanh menu chọn **Tiện ích mở rộng (Extensions)** → **Apps Script**.
+2. Trên thanh menu chọn **Tiện ích (Extensions)** → **Apps Script**.
 3. Trong cửa sổ Apps Script, xóa toàn bộ nội dung mặc định trong `Code.gs`.
 4. Mở file `google-apps-script/Code.gs` trong thư mục mã nguồn này, copy toàn bộ và dán vào `Code.gs`.
 5. Bấm **Lưu** (`Ctrl + S`).
