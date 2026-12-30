@@ -11,6 +11,7 @@ const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
 const DEFAULT_SPREADSHEET_ID = '1u32nVYPtzmFcMxWQKuE3Z7iulqxAJ6LFXZHFMGAGynU';
+const DEFAULT_ADMIN_PASSCODE = 'pct162';
 const SESSION_TTL_MS = 8 * 60 * 60 * 1000; // 8 hours
 const RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000; // 15 minutes
 const MAX_FAILED_ATTEMPTS = 10;
@@ -41,8 +42,8 @@ function verifyPassword(password: string, record: PasswordRecord): boolean {
   return crypto.timingSafeEqual(derived, expected);
 }
 
-// Server-side admin passcode from environment variable only
-const envPasscode = (process.env.ADMIN_PASSCODE || '').trim();
+// Server-side admin passcode (falls back to default passcode if env var is unset)
+const envPasscode = (process.env.ADMIN_PASSCODE || DEFAULT_ADMIN_PASSCODE).trim();
 const envPasscodeRecord: PasswordRecord | null = envPasscode ? hashPassword(envPasscode) : null;
 
 const MISSING_ENV_MESSAGE =
@@ -130,7 +131,8 @@ async function startServer() {
     res.json({
       setupRequired: false,
       authenticated: isValidSession(token),
-      usingEnvPasscode: true,
+      usingEnvPasscode: Boolean((process.env.ADMIN_PASSCODE || '').trim()),
+      envMissing: false,
     });
   });
 

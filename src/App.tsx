@@ -54,6 +54,7 @@ import { SheetConfigDrawer } from './components/SheetConfigDrawer';
 const GUESTS_STORAGE_KEY = 'brigade162_guests_v12';
 const SHEET_ID_STORAGE_KEY = 'brigade162_sheet_id';
 const SHEET_TAB_STORAGE_KEY = 'brigade162_sheet_tab';
+const ADMIN_TOKEN_STORAGE_KEY = 'brigade162_admin_token';
 const ENV_SHEET_ID = (import.meta.env.VITE_GOOGLE_SHEET_ID as string | undefined) || '';
 
 const DEFAULT_GUESTS: SheetGuest[] = [
@@ -228,11 +229,22 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState('');
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
 
-  // Private organizer drawer state (direct Google Sign-In)
+  // Private organizer drawer state (passcode authentication)
   const [isConfigOpen, setIsConfigOpen] = useState<boolean>(() => {
     const params = new URLSearchParams(window.location.search);
     return params.get('admin') === '1';
   });
+  const [adminToken, setAdminToken] = useState<string>(() => {
+    try {
+      return sessionStorage.getItem(ADMIN_TOKEN_STORAGE_KEY) || '';
+    } catch {
+      return '';
+    }
+  });
+  const [isAdminAuthenticated, setIsAdminAuthenticated] = useState(false);
+  const [isCheckingAdminAuth, setIsCheckingAdminAuth] = useState(false);
+  const [isLoggingInAdmin, setIsLoggingInAdmin] = useState(false);
+  const [adminAuthError, setAdminAuthError] = useState<string | null>(null);
 
   // Google Sheets session (in-memory only)
   const [user, setUser] = useState<User | null>(null);
@@ -507,6 +519,130 @@ export default function App() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isConfigOpen, token, spreadsheetId]);
+
+  // Verify stored admin session token whenever the organizer drawer opens
+  useEffect(() => {
+    if (!isConfigOpen) return;
+    if (!adminToken) {
+      setIsAdminAuthenticated(false);
+      setIsCheckingAdminAuth(false);
+      return;
+    }
+    let cancelled = false;
+    setIsCheckingAdminAuth(true);
+    fetch('/api/admin/status', {
+      headers: { Authorization: `Bearer ${adminToken}` },
+      cache: 'no-store',
+    })
+      .then((res) => res.json())
+      .then((data) => {
+        if (cancelled) return;
+        if (data?.authenticated === true) {
+          setIsAdminAuthenticated(true);
+          setAdminAuthError(null);
+        } else {
+          try {
+            sessionStorage.removeItem(ADMIN_TOKEN_STORAGE_KEY);
+          } catch {
+            // ignore storage errors
+          }
+          setAdminToken('');
+          setIsAdminAuthenticated(false);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setIsAdminAuthenticated(false);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setIsCheckingAdminAuth(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isConfigOpen, adminToken]);
+
+  // Auto-refresh live guest RSVP data whenever authenticated admin opens the overview drawer
+  useEffect(() => {
+    if (!isConfigOpen || !isAdminAuthenticated || !spreadsheetId) return;
+    if (token) {
+      void fetchSheetData(token, spreadsheetId, activeSheetTitle || undefined);
+    } else {
+      void loadPublicSheet(spreadsheetId, activeSheetTitle || undefined, false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isConfigOpen, isAdminAuthenticated, spreadsheetId]);
+
+  const handleAdminLogin = useCallback(
+    async (password: string) => {
+      const trimmed = password.trim();
+      if (!trimmed) {
+        setAdminAuthError('Vui lòng nhập mật khẩu quản trị.');
+        return;
+      }
+      setIsLoggingInAdmin(true);
+      setAdminAuthError(null);
+      try {
+        const res = await fetch('/api/admin/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ password: trimmed }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data?.token) {
+          setAdminAuthError(
+            typeof data?.error === 'string' && data.error
+              ? data.error
+              : 'Mật khẩu không chính xác. Vui lòng thử lại.'
+          );
+          return;
+        }
+        try {
+          sessionStorage.setItem(ADMIN_TOKEN_STORAGE_KEY, data.token);
+        } catch {
+          // ignore storage errors
+        }
+        setAdminToken(data.token);
+        setIsAdminAuthenticated(true);
+        setAdminAuthError(null);
+        showToast('Đăng nhập quản trị thành công.', 'success');
+        if (token && spreadsheetId) {
+          void fetchSheetData(token, spreadsheetId, activeSheetTitle || undefined);
+        } else if (spreadsheetId) {
+          void loadPublicSheet(spreadsheetId, activeSheetTitle || undefined, false);
+        }
+      } catch {
+        setAdminAuthError('Không thể kết nối máy chủ xác thực. Vui lòng thử lại.');
+      } finally {
+        setIsLoggingInAdmin(false);
+      }
+    },
+    [token, spreadsheetId, activeSheetTitle, fetchSheetData, loadPublicSheet, showToast]
+  );
+
+  const handleAdminLogout = useCallback(() => {
+    const activeAdminToken = adminToken;
+    if (activeAdminToken) {
+      fetch('/api/admin/logout', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${activeAdminToken}` },
+      }).catch(() => {
+        // ignore network errors during logout
+      });
+    }
+    try {
+      sessionStorage.removeItem(ADMIN_TOKEN_STORAGE_KEY);
+    } catch {
+      // ignore storage errors
+    }
+    setAdminToken('');
+    setIsAdminAuthenticated(false);
+    setAdminAuthError(null);
+    showToast('Đã đăng xuất phiên quản trị.', 'info');
+  }, [adminToken, showToast]);
 
   const filteredGuests = useMemo(
     () => searchGuestsByName(guests, searchQuery),
@@ -1150,10 +1286,16 @@ export default function App() {
         </div>
       </footer>
 
-      {/* Private Organizer Drawer (Google Sign-In) */}
+      {/* Private Organizer Drawer (Passcode Login & Live Overview) */}
       <SheetConfigDrawer
         open={isConfigOpen}
         onClose={() => setIsConfigOpen(false)}
+        isAdminAuthenticated={isAdminAuthenticated}
+        isCheckingAdminAuth={isCheckingAdminAuth}
+        isLoggingInAdmin={isLoggingInAdmin}
+        adminAuthError={adminAuthError}
+        onAdminLogin={handleAdminLogin}
+        onAdminLogout={handleAdminLogout}
         isGoogleConnected={Boolean(user && token)}
         isLoggingInGoogle={isLoggingInGoogle}
         googleEmail={user?.email || null}

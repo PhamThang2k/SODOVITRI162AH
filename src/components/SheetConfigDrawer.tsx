@@ -5,13 +5,17 @@ import {
   CheckCircle2,
   Clock,
   ExternalLink,
+  Eye,
+  EyeOff,
   FileSpreadsheet,
   Link2,
   Loader2,
+  Lock,
   LogOut,
   MessageSquare,
   RefreshCw,
   Search,
+  ShieldCheck,
   Users,
   X,
 } from 'lucide-react';
@@ -21,6 +25,12 @@ import { normalizeVi } from '../lib/guestSearch';
 interface SheetConfigDrawerProps {
   open: boolean;
   onClose: () => void;
+  isAdminAuthenticated: boolean;
+  isCheckingAdminAuth: boolean;
+  isLoggingInAdmin: boolean;
+  adminAuthError: string | null;
+  onAdminLogin: (password: string) => Promise<void> | void;
+  onAdminLogout: () => void;
   isGoogleConnected: boolean;
   isLoggingInGoogle: boolean;
   googleEmail: string | null;
@@ -72,6 +82,12 @@ function GoogleIcon() {
 export function SheetConfigDrawer({
   open,
   onClose,
+  isAdminAuthenticated,
+  isCheckingAdminAuth,
+  isLoggingInAdmin,
+  adminAuthError,
+  onAdminLogin,
+  onAdminLogout,
   isGoogleConnected,
   isLoggingInGoogle,
   googleEmail,
@@ -91,6 +107,8 @@ export function SheetConfigDrawer({
   onNotify,
 }: SheetConfigDrawerProps) {
   const [linkInput, setLinkInput] = useState(spreadsheetId);
+  const [passwordInput, setPasswordInput] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [statusFilter, setStatusFilter] = useState<'all' | 'yes' | 'no' | 'late' | 'pending'>(
     'all'
   );
@@ -99,6 +117,13 @@ export function SheetConfigDrawer({
   useEffect(() => {
     setLinkInput(spreadsheetId);
   }, [spreadsheetId, open]);
+
+  useEffect(() => {
+    if (!isAdminAuthenticated || !open) {
+      setPasswordInput('');
+      setShowPassword(false);
+    }
+  }, [isAdminAuthenticated, open]);
 
   const filteredGuests = useMemo(() => {
     const queryNorm = normalizeVi(guestSearch);
@@ -125,6 +150,17 @@ export function SheetConfigDrawer({
     onConnectSpreadsheet(extracted);
   };
 
+  const handleSubmitLogin = (e: React.FormEvent) => {
+    e.preventDefault();
+    void onAdminLogin(passwordInput);
+  };
+
+  const respondedCount = stats.yes + stats.no;
+  const responsePercent =
+    stats.total > 0 ? Math.round((respondedCount / stats.total) * 100) : 0;
+  const yesPercent = stats.total > 0 ? (stats.yes / stats.total) * 100 : 0;
+  const noPercent = stats.total > 0 ? (stats.no / stats.total) * 100 : 0;
+
   const sheetUrl = spreadsheetId
     ? `https://docs.google.com/spreadsheets/d/${encodeURIComponent(spreadsheetId)}/edit`
     : '';
@@ -144,12 +180,12 @@ export function SheetConfigDrawer({
             </div>
             <div className="min-w-0">
               <h2 className="text-sm font-black text-slate-900 truncate">
-                Quản lý riêng — Google Sheets
+                Quản trị viên — Tổng quan xác nhận
               </h2>
               <p className="text-[11px] font-medium text-slate-500 truncate">
-                {isGoogleConnected
-                  ? googleEmail || 'Đã kết nối Google Sheets'
-                  : 'Liên kết ngầm danh sách & cột điểm danh'}
+                {isAdminAuthenticated
+                  ? 'Đã đăng nhập quản trị viên'
+                  : 'Đăng nhập bằng mật khẩu quản trị'}
               </p>
             </div>
           </div>
@@ -165,39 +201,102 @@ export function SheetConfigDrawer({
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-5 sm:space-y-6">
-          {!isGoogleConnected ? (
-            <div className="bg-slate-50 border border-slate-200 rounded-2xl p-6 sm:p-8 text-center space-y-4">
-              <div className="w-12 h-12 rounded-2xl bg-emerald-100 text-emerald-700 flex items-center justify-center mx-auto">
-                <FileSpreadsheet className="w-6 h-6" />
-              </div>
-              <div className="space-y-2">
+          {isCheckingAdminAuth ? (
+            <div className="bg-slate-50 border border-slate-200 rounded-2xl p-8 text-center space-y-3">
+              <Loader2 className="w-6 h-6 animate-spin text-emerald-600 mx-auto" />
+              <p className="text-xs font-semibold text-slate-600">
+                Đang kiểm tra phiên đăng nhập quản trị...
+              </p>
+            </div>
+          ) : !isAdminAuthenticated ? (
+            <div className="bg-slate-50 border border-slate-200 rounded-2xl p-6 sm:p-8 space-y-5">
+              <div className="text-center space-y-2.5">
+                <div className="w-12 h-12 rounded-2xl bg-emerald-100 text-emerald-700 flex items-center justify-center mx-auto">
+                  <Lock className="w-6 h-6" />
+                </div>
                 <h3 className="text-base font-black text-slate-900">
-                  Đăng nhập quản trị Google Sheets
+                  Đăng nhập Quản trị viên
                 </h3>
                 <p className="text-xs text-slate-600 leading-relaxed max-w-sm mx-auto">
-                  Chỉ dành riêng cho Ban tổ chức để kết nối bảng tính nạp trước và đồng bộ các cột{' '}
-                  <strong>&quot;Có tham gia&quot;</strong>, <strong>&quot;Không tham gia&quot;</strong>,{' '}
-                  <strong>&quot;Đến muộn (phút)&quot;</strong>. Giao diện đại biểu không yêu cầu đăng nhập.
+                  Nhập mật khẩu quản trị để xem tổng quan tình hình xác nhận tham gia trực tiếp
+                  trên web và mở Google Sheets. Giao diện khách mời không yêu cầu đăng nhập.
                 </p>
               </div>
-              <div className="pt-1 flex justify-center">
+
+              <form onSubmit={handleSubmitLogin} className="space-y-3 max-w-sm mx-auto">
+                <div className="relative">
+                  <input
+                    type={showPassword ? 'text' : 'password'}
+                    placeholder="Nhập mật khẩu quản trị..."
+                    autoComplete="current-password"
+                    value={passwordInput}
+                    onChange={(e) => setPasswordInput(e.target.value)}
+                    disabled={isLoggingInAdmin}
+                    className="w-full bg-white border border-slate-300 rounded-xl pl-3.5 pr-10 py-2.5 text-base sm:text-sm text-slate-900 font-semibold focus:outline-none focus:border-emerald-500"
+                    autoFocus
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700"
+                    aria-label={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+                  >
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+
+                {adminAuthError && (
+                  <div className="bg-red-50 border border-red-200 rounded-xl p-2.5 text-xs text-red-700 flex items-start gap-2">
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span className="leading-snug">{adminAuthError}</span>
+                  </div>
+                )}
+
                 <button
-                  type="button"
-                  onClick={onConnectGoogle}
-                  disabled={isLoggingInGoogle}
-                  className="px-5 py-2.5 rounded-full bg-white hover:bg-slate-100 disabled:opacity-60 border border-slate-300 shadow-xs text-slate-800 font-bold text-xs flex items-center justify-center gap-2.5 transition-colors"
+                  type="submit"
+                  disabled={isLoggingInAdmin || !passwordInput.trim()}
+                  className="w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white font-bold text-xs flex items-center justify-center gap-2 transition-colors shadow-sm"
                 >
-                  {isLoggingInGoogle ? (
-                    <Loader2 className="w-4 h-4 animate-spin text-emerald-600" />
+                  {isLoggingInAdmin ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>Đang xác thực...</span>
+                    </>
                   ) : (
-                    <GoogleIcon />
+                    <>
+                      <ShieldCheck className="w-4 h-4" />
+                      <span>Đăng nhập Quản trị</span>
+                    </>
                   )}
-                  <span>Đăng nhập với Google</span>
                 </button>
-              </div>
+              </form>
             </div>
           ) : (
             <>
+              {/* Quick Action Bar */}
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={onRefresh}
+                  disabled={isLoading}
+                  className="flex-1 min-w-[140px] py-2.5 px-4 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-60 text-white font-bold text-xs flex items-center justify-center gap-2 transition-colors shadow-sm"
+                >
+                  <RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin' : ''}`} />
+                  <span>{isLoading ? 'Đang tải...' : 'Tải lại dữ liệu'}</span>
+                </button>
+                {sheetUrl && (
+                  <a
+                    href={sheetUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex-1 min-w-[160px] py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs flex items-center justify-center gap-2 transition-colors shadow-sm"
+                  >
+                    <ExternalLink className="w-4 h-4" />
+                    <span>Mở trên Google Sheets</span>
+                  </a>
+                )}
+              </div>
+
               {/* Auto-Sync Status Banner */}
               {backendSyncConfigured === true && (
                 <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-3.5 text-xs text-emerald-950 flex items-start gap-2.5">
@@ -219,6 +318,46 @@ export function SheetConfigDrawer({
                   </span>
                 </div>
               )}
+
+              {/* Response Progress Overview */}
+              <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3.5 space-y-2">
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="font-extrabold text-slate-700">Tiến độ xác nhận tổng quan</span>
+                  <span className="font-black text-slate-900 tabular-nums">
+                    {respondedCount}/{stats.total} đại biểu ({responsePercent}%)
+                  </span>
+                </div>
+                <div className="w-full h-3 rounded-full bg-slate-200 overflow-hidden flex">
+                  {yesPercent > 0 && (
+                    <div
+                      className="h-full bg-emerald-500 transition-all duration-300"
+                      style={{ width: `${yesPercent}%` }}
+                      title={`Có tham gia: ${stats.yes}`}
+                    />
+                  )}
+                  {noPercent > 0 && (
+                    <div
+                      className="h-full bg-red-500 transition-all duration-300"
+                      style={{ width: `${noPercent}%` }}
+                      title={`Không tham gia: ${stats.no}`}
+                    />
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center gap-3 text-[11px] font-semibold text-slate-600">
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
+                    Có tham gia ({stats.yes})
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="w-2.5 h-2.5 rounded-full bg-red-500" />
+                    Không tham gia ({stats.no})
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="w-2.5 h-2.5 rounded-full bg-slate-300" />
+                    Chưa XN ({stats.pending})
+                  </span>
+                </div>
+              </div>
 
               {/* Live Summary Stats (clickable filters) */}
               <div className="grid grid-cols-3 sm:grid-cols-5 gap-1.5 text-center">
@@ -397,89 +536,101 @@ export function SheetConfigDrawer({
                 </div>
               </section>
 
-              {/* Connect Existing Sheet */}
-              <section className="space-y-3">
-                <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-slate-700">
-                  <Link2 className="w-4 h-4 text-blue-600" />
-                  <span>Liên kết Google Sheet nạp trước</span>
-                </div>
-                <form onSubmit={handleSubmitLink} className="space-y-2.5">
-                  <input
-                    type="text"
-                    placeholder="Dán URL hoặc ID Google Sheets..."
-                    value={linkInput}
-                    onChange={(e) => setLinkInput(e.target.value)}
-                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-base sm:text-xs text-slate-900 font-medium focus:outline-none focus:border-blue-500"
-                  />
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="submit"
-                      disabled={isLoading || isLoggingInGoogle}
-                      className="flex-1 py-2.5 px-4 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-60 text-white font-bold text-xs flex items-center justify-center gap-2 transition-colors"
-                    >
-                      {isLoading || isLoggingInGoogle ? (
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                      ) : (
-                        <Check className="w-4 h-4" />
-                      )}
-                      <span>Kết nối &amp; tải danh sách</span>
-                    </button>
-                    {spreadsheetId && (
+              {/* Collapsible Advanced Google Sheets Settings */}
+              <details className="bg-slate-50 border border-slate-200 rounded-2xl overflow-hidden group">
+                <summary className="cursor-pointer select-none px-4 py-3 text-xs font-extrabold uppercase tracking-wider text-slate-700 flex items-center justify-between gap-2 hover:bg-slate-100/80 transition-colors">
+                  <span className="flex items-center gap-2">
+                    <Link2 className="w-4 h-4 text-blue-600" />
+                    <span>Cài đặt nâng cao Google Sheets</span>
+                  </span>
+                  <span className="text-[11px] font-semibold text-slate-500 normal-case">
+                    {isGoogleConnected ? googleEmail || 'Đã kết nối Google' : 'Tùy chọn'}
+                  </span>
+                </summary>
+                <div className="p-4 pt-2 space-y-3 border-t border-slate-200 bg-white">
+                  <form onSubmit={handleSubmitLink} className="space-y-2.5">
+                    <input
+                      type="text"
+                      placeholder="Dán URL hoặc ID Google Sheets..."
+                      value={linkInput}
+                      onChange={(e) => setLinkInput(e.target.value)}
+                      className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-base sm:text-xs text-slate-900 font-medium focus:outline-none focus:border-blue-500"
+                    />
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="submit"
+                        disabled={isLoading || isLoggingInGoogle}
+                        className="flex-1 py-2.5 px-4 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-60 text-white font-bold text-xs flex items-center justify-center gap-2 transition-colors"
+                      >
+                        {isLoading || isLoggingInGoogle ? (
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                        ) : (
+                          <Check className="w-4 h-4" />
+                        )}
+                        <span>Kết nối &amp; tải danh sách</span>
+                      </button>
+                    </div>
+                  </form>
+
+                  {publicSheetError && (
+                    <div className="bg-amber-50 border border-amber-300 rounded-2xl p-3 text-xs text-amber-950 flex items-start gap-2">
+                      <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                      <span className="leading-relaxed">{publicSheetError}</span>
+                    </div>
+                  )}
+
+                  {spreadsheetMeta && spreadsheetMeta.sheets.length > 1 && (
+                    <div className="space-y-1 pt-1">
+                      <label className="block text-[11px] font-bold text-slate-600">
+                        Trang tính (Tab)
+                      </label>
+                      <select
+                        value={activeSheetTitle}
+                        onChange={(e) => onSelectSheetTab(e.target.value)}
+                        className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-base sm:text-xs font-bold text-slate-800 focus:outline-none focus:border-blue-500"
+                      >
+                        {spreadsheetMeta.sheets.map((s) => (
+                          <option key={s.sheetId} value={s.title}>
+                            {s.title}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+
+                  <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
+                    {!isGoogleConnected ? (
                       <button
                         type="button"
-                        onClick={onRefresh}
-                        disabled={isLoading || isLoggingInGoogle}
-                        className="py-2.5 px-3.5 rounded-xl border border-slate-300 hover:bg-slate-50 text-slate-700 font-bold text-xs flex items-center gap-1.5"
-                        title="Tải lại dữ liệu từ Google Sheets"
+                        onClick={onConnectGoogle}
+                        disabled={isLoggingInGoogle}
+                        className="px-4 py-2 rounded-xl bg-white hover:bg-slate-100 disabled:opacity-60 border border-slate-300 text-slate-800 font-bold text-xs flex items-center gap-2 transition-colors"
                       >
-                        <RefreshCw
-                          className={`w-4 h-4 ${
-                            isLoading || isLoggingInGoogle ? 'animate-spin' : ''
-                          }`}
-                        />
+                        {isLoggingInGoogle ? (
+                          <Loader2 className="w-4 h-4 animate-spin text-emerald-600" />
+                        ) : (
+                          <GoogleIcon />
+                        )}
+                        <span>Kết nối Google (tùy chọn để đổi Tab)</span>
                       </button>
+                    ) : (
+                      <>
+                        <span className="text-[11px] font-medium text-slate-600 truncate">
+                          Google: <strong>{googleEmail || 'Đã đăng nhập'}</strong>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={onLogoutGoogle}
+                          className="text-xs font-bold text-slate-600 hover:text-red-600 flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-red-50 transition-colors"
+                        >
+                          <LogOut className="w-3.5 h-3.5" />
+                          <span>Ngắt Google</span>
+                        </button>
+                      </>
                     )}
                   </div>
-                </form>
-
-                {publicSheetError && (
-                  <div className="bg-amber-50 border border-amber-300 rounded-2xl p-3 text-xs text-amber-950 flex items-start gap-2">
-                    <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                    <span className="leading-relaxed">{publicSheetError}</span>
-                  </div>
-                )}
-
-                {spreadsheetMeta && spreadsheetMeta.sheets.length > 1 && (
-                  <div className="space-y-1 pt-1">
-                    <label className="block text-[11px] font-bold text-slate-600">
-                      Trang tính (Tab)
-                    </label>
-                    <select
-                      value={activeSheetTitle}
-                      onChange={(e) => onSelectSheetTab(e.target.value)}
-                      className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-base sm:text-xs font-bold text-slate-800 focus:outline-none focus:border-blue-500"
-                    >
-                      {spreadsheetMeta.sheets.map((s) => (
-                        <option key={s.sheetId} value={s.title}>
-                          {s.title}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                )}
-
-                {sheetUrl && (
-                  <a
-                    href={sheetUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="w-full py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs flex items-center justify-center gap-2 transition-colors shadow-sm"
-                  >
-                    <ExternalLink className="w-4 h-4" />
-                    <span>Mở trên Google Sheets</span>
-                  </a>
-                )}
-              </section>
+                </div>
+              </details>
             </>
           )}
         </div>
@@ -489,14 +640,14 @@ export function SheetConfigDrawer({
           <span className="text-[11px] font-medium text-slate-500">
             Mở nhanh bằng đường dẫn <span className="font-mono font-bold">?admin=1</span>
           </span>
-          {isGoogleConnected && (
+          {isAdminAuthenticated && (
             <button
               type="button"
-              onClick={onLogoutGoogle}
+              onClick={onAdminLogout}
               className="text-xs font-bold text-red-600 hover:text-red-700 flex items-center gap-1.5 px-2 py-1 rounded-lg hover:bg-red-50 transition-colors"
             >
               <LogOut className="w-3.5 h-3.5" />
-              <span>Đăng xuất</span>
+              <span>Đăng xuất quản trị</span>
             </button>
           )}
         </div>

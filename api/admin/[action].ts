@@ -4,6 +4,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 const SESSION_TTL_MS = 8 * 60 * 60 * 1000; // 8 hours
 const RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000; // 15 minutes
 const MAX_FAILED_ATTEMPTS = 10;
+const DEFAULT_ADMIN_PASSCODE = 'pct162';
 
 const failedAttempts = new Map<string, { count: number; resetAt: number }>();
 
@@ -25,7 +26,7 @@ function sendJson(res: VercelResponse, statusCode: number, payload: unknown): vo
 }
 
 function getEnvPasscode(): string {
-  return (process.env.ADMIN_PASSCODE || '').trim();
+  return (process.env.ADMIN_PASSCODE || DEFAULT_ADMIN_PASSCODE).trim();
 }
 
 function deriveKey(passcode: string): Buffer {
@@ -172,7 +173,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
     sendJson(res, 200, {
       setupRequired: false,
       authenticated: verifySignedToken(token, envPasscode),
-      usingEnvPasscode: true,
+      usingEnvPasscode: Boolean((process.env.ADMIN_PASSCODE || '').trim()),
+      envMissing: false,
     });
     return;
   }

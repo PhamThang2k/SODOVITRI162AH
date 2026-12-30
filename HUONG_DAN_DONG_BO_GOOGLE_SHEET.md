@@ -25,10 +25,11 @@ Tài liệu này hướng dẫn kích hoạt tính năng: **khi bất kỳ khác
    - Khi bấm **Xác Nhận**, nút hiển thị *"Đang đồng bộ..."* và gửi thẳng về `/api/rsvp`.
    - Màn hình cảm ơn hiện rõ trạng thái **"Đã đồng bộ lên Google Sheets"**.
 4. **Giao diện Quản trị viên** (`src/components/SheetConfigDrawer.tsx`, mở bằng biểu tượng ổ khóa góc dưới hoặc `?admin=1`):
-   - Hiện **trạng thái bật/tắt** đồng bộ tự động cho khách mời.
+   - Đăng nhập bằng mật khẩu quản trị **`pct162`** (xác thực phía máy chủ qua `/api/admin/login`, không bắt buộc đăng nhập Google; có thể đổi bằng biến `ADMIN_PASSCODE` trên Vercel).
+   - Hiện ngay thanh tiến độ `%` đã xác nhận, **trạng thái bật/tắt** đồng bộ tự động cho khách mời.
    - Biến 5 ô thống kê (`Tổng`, `Tham gia`, `Vắng`, `Muộn`, `Chưa XN`) thành **bộ lọc bấm được**.
-   - Hiện **danh sách xác nhận trực tiếp trên App** (tìm theo tên/chức vụ/ghi chú, lọc theo trạng thái, xem số phút muộn, ghi chú và thời gian cập nhật).
-   - Giữ nguyên nút **Tải lại** và **Mở trên Google Sheets**.
+   - Hiện **danh sách xác nhận trực tiếp trên Web** (tìm theo tên/chức vụ/ghi chú, lọc theo trạng thái, xem số phút muộn, ghi chú và thời gian cập nhật).
+   - Có nút **Tải lại dữ liệu** và **Mở trên Google Sheets** ngay đầu trang; phần đổi link Sheet / đăng nhập Google nằm gọn trong mục **Cài đặt nâng cao**.
 
 ---
 
@@ -94,9 +95,9 @@ Bạn có thể tải các file này trực tiếp lên giao diện web GitHub (
 2. Tìm một đại biểu bất kỳ → chọn **Có tham gia** (hoặc **Không tham gia**) → bấm **Xác Nhận**.
 3. Kiểm tra màn hình cảm ơn hiện badge xanh **"Đã đồng bộ lên Google Sheets"**.
 4. Mở Google Sheet → thấy cột `CÓ THAM GIA` / `KHÔNG THAM GIA`, `ĐẾN MUỘN (PHÚT)`, `Ghi chú`, `Cập nhật lần cuối` đã cập nhật ngay lập tức.
-5. Mở `https://sodovitri162ah.vercel.app/?admin=1` → đăng nhập Google quản trị:
+5. Mở `https://sodovitri162ah.vercel.app/?admin=1` → nhập mật khẩu **`pct162`** → bấm **Đăng nhập Quản trị**:
    - Thấy banner xanh **"Đồng bộ tự động đang BẬT"**.
-   - Bấm các ô thống kê hoặc tìm tên đại biểu trong **Danh sách xác nhận trên App** → thấy đúng trạng thái vừa xác nhận.
-   - Bấm **Tải lại** để kéo dữ liệu mới nhất từ Google Sheets nếu có thay đổi trực tiếp trên Sheet.
+   - Xem ngay tiến độ `%` đã xác nhận, bấm các ô thống kê hoặc tìm tên đại biểu trong **Danh sách xác nhận trên App**.
+   - Bấm **Tải lại dữ liệu** để kéo dữ liệu mới nhất từ Google Sheets hoặc **Mở trên Google Sheets** để xem trực tiếp trên bảng tính.
 
 > **Mẹo kiểm tra nhanh API:** Mở `https://sodovitri162ah.vercel.app/api/rsvp?statusOnly=1` trên trình duyệt. Nếu trả về `{"configured":true,"defaultSpreadsheetId":"1u32nVYPtzmFcMxWQKuE3Z7iulqxAJ6LFXZHFMGAGynU"}` là đã kết nối xong biến môi trường!
