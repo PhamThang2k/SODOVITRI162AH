@@ -130,6 +130,7 @@ export async function submitGuestRsvpToBackend(
   try {
     const res = await fetch('/api/rsvp', {
       method: 'POST',
+      keepalive: true,
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     });
