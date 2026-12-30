@@ -11,6 +11,8 @@ const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
 const DEFAULT_SPREADSHEET_ID = '1u32nVYPtzmFcMxWQKuE3Z7iulqxAJ6LFXZHFMGAGynU';
+const DEFAULT_APPS_SCRIPT_URL =
+  'https://script.google.com/macros/s/AKfycbwajTw15k5Qaw0O3rBiONl5j3woWIQa6aqpF5zlMk0XEVM2-Yg1f70ddG2OI7vfwn-RsA/exec';
 const DEFAULT_ADMIN_PASSCODE = 'pct162';
 const SESSION_TTL_MS = 8 * 60 * 60 * 1000; // 8 hours
 const RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000; // 15 minutes
@@ -216,7 +218,7 @@ async function startServer() {
   };
 
   app.get('/api/rsvp', async (req: Request, res: Response) => {
-    const scriptUrl = (process.env.GOOGLE_APPS_SCRIPT_URL || '').trim();
+    const scriptUrl = (process.env.GOOGLE_APPS_SCRIPT_URL || DEFAULT_APPS_SCRIPT_URL).trim();
     const scriptSecret = (process.env.GOOGLE_APPS_SCRIPT_SECRET || '').trim();
     const defaultSpreadsheetId = (
       process.env.GOOGLE_SHEET_ID ||
@@ -300,7 +302,7 @@ async function startServer() {
   });
 
   app.post('/api/rsvp', async (req: Request, res: Response) => {
-    const scriptUrl = (process.env.GOOGLE_APPS_SCRIPT_URL || '').trim();
+    const scriptUrl = (process.env.GOOGLE_APPS_SCRIPT_URL || DEFAULT_APPS_SCRIPT_URL).trim();
     const scriptSecret = (process.env.GOOGLE_APPS_SCRIPT_SECRET || '').trim();
     const defaultSpreadsheetId = (
       process.env.GOOGLE_SHEET_ID ||

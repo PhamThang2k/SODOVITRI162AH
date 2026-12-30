@@ -1,6 +1,8 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 
 const DEFAULT_SPREADSHEET_ID = '1u32nVYPtzmFcMxWQKuE3Z7iulqxAJ6LFXZHFMGAGynU';
+const DEFAULT_APPS_SCRIPT_URL =
+  'https://script.google.com/macros/s/AKfycbwajTw15k5Qaw0O3rBiONl5j3woWIQa6aqpF5zlMk0XEVM2-Yg1f70ddG2OI7vfwn-RsA/exec';
 
 type VercelRequest = IncomingMessage & {
   query?: Record<string, string | string[] | undefined>;
@@ -45,7 +47,7 @@ function getEnvSpreadsheetId(): string {
 }
 
 function getScriptUrl(): string {
-  return (process.env.GOOGLE_APPS_SCRIPT_URL || '').trim();
+  return (process.env.GOOGLE_APPS_SCRIPT_URL || DEFAULT_APPS_SCRIPT_URL).trim();
 }
 
 function getScriptSecret(): string {
