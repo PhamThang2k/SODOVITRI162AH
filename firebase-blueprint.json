@@ -1,0 +1,83 @@
+{
+  "entities": {
+    "SheetSettings": {
+      "title": "SheetSettings",
+      "description": "Shared Google Sheet link and active tab automatically loaded on every device.",
+      "type": "object",
+      "properties": {
+        "spreadsheetId": {
+          "type": "string",
+          "description": "Google Sheets spreadsheet ID.",
+          "minLength": 10,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "activeSheetTitle": {
+          "type": "string",
+          "description": "Preferred Google Sheet tab name.",
+          "maxLength": 128
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": ["spreadsheetId", "activeSheetTitle", "updatedAt"]
+    },
+    "AdminAuthConfig": {
+      "title": "AdminAuthConfig",
+      "description": "Salted PBKDF2-SHA256 hash of the shared organizer drawer password (never plaintext).",
+      "type": "object",
+      "properties": {
+        "saltHex": {
+          "type": "string",
+          "description": "Random 16-byte salt encoded as lowercase hex.",
+          "minLength": 32,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]+$"
+        },
+        "hashHex": {
+          "type": "string",
+          "description": "PBKDF2-SHA256 derived password hash encoded as lowercase hex.",
+          "minLength": 64,
+          "maxLength": 128,
+          "pattern": "^[a-f0-9]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last password change."
+        }
+      },
+      "required": ["saltHex", "hashHex", "updatedAt"]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Trusted organizer admin user marker document keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["email", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/SheetSettings" },
+      "description": "Global application settings documents: 'sheet' (SheetSettings) and 'adminAuth' (AdminAuthConfig)."
+    },
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Trusted organizer admin accounts granted write access to shared settings."
+    }
+  }
+}
