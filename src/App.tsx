@@ -205,6 +205,8 @@ export default function App() {
                 fullName: validCore,
                 title,
                 unit,
+                inviteLevel: String(g.inviteLevel || '').trim(),
+                region: String(g.region || '').trim(),
                 rsvp: g.rsvp === 'yes' || g.rsvp === 'no' ? g.rsvp : 'pending',
                 lateMinutes: Number(g.lateMinutes) || 0,
                 note: String(g.note || ''),
@@ -264,6 +266,7 @@ export default function App() {
     nameIdx: 1,
     titleIdx: 2,
     unitIdx: 3,
+    inviteLevelIdx: -1,
     yesIdx: -1,
     noIdx: -1,
     lateIdx: -1,
@@ -274,6 +277,7 @@ export default function App() {
   const [publicSheetError, setPublicSheetError] = useState<string | null>(null);
   const [isSubmittingRsvp, setIsSubmittingRsvp] = useState(false);
   const [backendSyncConfigured, setBackendSyncConfigured] = useState<boolean | null>(null);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string>('');
 
   const [toast, setToast] = useState<ToastState>(null);
 
@@ -398,6 +402,7 @@ export default function App() {
           setGuests(loaded.guests);
         }
         setPublicSheetError(null);
+        setLastSyncedAt(new Date().toLocaleTimeString('vi-VN'));
         saveSharedSheetSettings(targetSheetId, tabToLoad).catch(() => {
           // Ignore if signed-in Google account lacks organizer write permission
         });
@@ -463,6 +468,7 @@ export default function App() {
           setGuests(backendLoaded.guests);
           setPublicSheetError(null);
           setBackendSyncConfigured(true);
+          setLastSyncedAt(new Date().toLocaleTimeString('vi-VN'));
           if (backendLoaded.sheetTitle && !preferredTab) {
             setActiveSheetTitle(backendLoaded.sheetTitle);
             localStorage.setItem(SHEET_TAB_STORAGE_KEY, backendLoaded.sheetTitle);
@@ -483,6 +489,7 @@ export default function App() {
           setColumnMap(loaded.columnMap);
           setGuests(loaded.guests);
           setPublicSheetError(null);
+          setLastSyncedAt(new Date().toLocaleTimeString('vi-VN'));
           if (notifyOnResult) {
             showToast(`Đã tải ${loaded.guests.length} đại biểu từ Google Sheets.`, 'success');
           }
@@ -565,14 +572,19 @@ export default function App() {
     };
   }, [isConfigOpen, adminToken]);
 
-  // Auto-refresh live guest RSVP data whenever authenticated admin opens the overview drawer
+  // Auto-refresh live guest RSVP data when admin drawer opens and every 30s while open
   useEffect(() => {
     if (!isConfigOpen || !isAdminAuthenticated || !spreadsheetId) return;
-    if (token) {
-      void fetchSheetData(token, spreadsheetId, activeSheetTitle || undefined);
-    } else {
-      void loadPublicSheet(spreadsheetId, activeSheetTitle || undefined, false);
-    }
+    const refreshLive = () => {
+      if (token) {
+        void fetchSheetData(token, spreadsheetId, activeSheetTitle || undefined);
+      } else {
+        void loadPublicSheet(spreadsheetId, activeSheetTitle || undefined, false);
+      }
+    };
+    refreshLive();
+    const intervalId = window.setInterval(refreshLive, 30_000);
+    return () => window.clearInterval(intervalId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isConfigOpen, isAdminAuthenticated, spreadsheetId]);
 
@@ -1307,6 +1319,7 @@ export default function App() {
         publicSheetError={publicSheetError}
         guests={guests}
         backendSyncConfigured={backendSyncConfigured}
+        lastSyncedAt={lastSyncedAt}
         stats={stats}
         isLoading={isLoadingSheet}
         onConnectSpreadsheet={handleConnectSpreadsheet}
