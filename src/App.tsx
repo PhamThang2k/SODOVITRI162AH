@@ -10,6 +10,7 @@ import {
   CheckCircle2,
   Clock,
   Edit3,
+  Loader2,
   Lock,
   Search,
   UserCheck,
@@ -25,18 +26,22 @@ import {
   logout as googleLogout,
 } from './lib/googleAuth';
 import {
+  DEFAULT_SPREADSHEET_ID,
   SheetColumnMap,
   SheetGuest,
   SheetsApiError,
   SpreadsheetMeta,
   cleanAndValidateGuestName,
   extractSpreadsheetId,
+  fetchBackendSyncStatus,
   fetchSpreadsheetMeta,
   formatGuestDisplayName,
   formatGuestFullLine,
+  loadGuestsFromBackend,
   loadGuestsFromPublicSheet,
   loadGuestsFromSheet,
   splitNameAndTitle,
+  submitGuestRsvpToBackend,
   updateGuestRsvpInSheet,
 } from './lib/sheetsService';
 import { getHighlightSegments, normalizeVi, searchGuestsByName } from './lib/guestSearch';
@@ -136,7 +141,7 @@ function getInitialSpreadsheetId(): string {
   }
   const saved = localStorage.getItem(SHEET_ID_STORAGE_KEY);
   if (saved) return extractSpreadsheetId(saved);
-  return extractSpreadsheetId(ENV_SHEET_ID);
+  return extractSpreadsheetId(ENV_SHEET_ID) || DEFAULT_SPREADSHEET_ID;
 }
 
 type ToastState = {
@@ -152,6 +157,7 @@ type SubmittedRsvpState = {
   lateMinutes: number;
   note: string;
   updatedAt: string;
+  syncedToSheet: boolean;
 } | null;
 
 function shouldShowUnit(name: string, title: string, unit: string): boolean {
@@ -254,6 +260,8 @@ export default function App() {
   });
   const [isLoadingSheet, setIsLoadingSheet] = useState(false);
   const [publicSheetError, setPublicSheetError] = useState<string | null>(null);
+  const [isSubmittingRsvp, setIsSubmittingRsvp] = useState(false);
+  const [backendSyncConfigured, setBackendSyncConfigured] = useState<boolean | null>(null);
 
   const [toast, setToast] = useState<ToastState>(null);
 
@@ -416,12 +424,46 @@ export default function App() {
     };
   }, []);
 
-  // Automatically pull the latest guest list from Google Sheets on every device (read-only public CSV when not signed into Google)
+  // Check server-side Apps Script RSVP sync availability
+  useEffect(() => {
+    let cancelled = false;
+    fetchBackendSyncStatus().then((status) => {
+      if (!cancelled) {
+        setBackendSyncConfigured(status.configured);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isConfigOpen]);
+
+  // Automatically pull the latest guest list from Google Sheets on every device (prefers live backend API, falls back to public CSV)
   const loadPublicSheet = useCallback(
     async (targetId: string, preferredTab?: string, notifyOnResult = false) => {
       if (!targetId) return;
       if (notifyOnResult) setIsLoadingSheet(true);
       try {
+        const backendLoaded = await loadGuestsFromBackend(targetId, preferredTab || undefined);
+        if (backendLoaded && backendLoaded.guests.length > 0) {
+          setHeaders(backendLoaded.headers);
+          setHeaderRowNumber(backendLoaded.headerRowNumber);
+          setColumnMap(backendLoaded.columnMap);
+          setGuests(backendLoaded.guests);
+          setPublicSheetError(null);
+          setBackendSyncConfigured(true);
+          if (backendLoaded.sheetTitle && !preferredTab) {
+            setActiveSheetTitle(backendLoaded.sheetTitle);
+            localStorage.setItem(SHEET_TAB_STORAGE_KEY, backendLoaded.sheetTitle);
+          }
+          if (notifyOnResult) {
+            showToast(
+              `Đã tải ${backendLoaded.guests.length} đại biểu mới nhất từ Google Sheets.`,
+              'success'
+            );
+          }
+          return;
+        }
+
         const loaded = await loadGuestsFromPublicSheet(targetId, preferredTab || undefined);
         if (loaded.guests.length > 0) {
           setHeaders(loaded.headers);
@@ -489,9 +531,9 @@ export default function App() {
     window.history.pushState(null, '', `${window.location.pathname}?${params.toString()}`);
   };
 
-  // Delegate RSVP Save (always saves locally, silently syncs to Google Sheets in background if organizer token is active)
+  // Delegate RSVP Save (syncs directly to Google Sheets via backend API for all guests, falls back to admin Google OAuth token if active)
   const handleSaveRsvp = async () => {
-    if (!currentGuest) return;
+    if (!currentGuest || isSubmittingRsvp) return;
     if (rsvpStatus !== 'yes' && rsvpStatus !== 'no') {
       showToast('Vui lòng chọn "Có tham gia" hoặc "Không tham gia".', 'info');
       return;
@@ -499,58 +541,110 @@ export default function App() {
 
     const sanitizedLate =
       rsvpStatus === 'yes' ? Math.max(0, Math.floor(Number(lateMinutes) || 0)) : 0;
-    const updatedAt = new Date().toLocaleString('vi-VN');
+    const cleanNote = guestNote.trim();
+    const fallbackUpdatedAt = new Date().toLocaleString('vi-VN');
+    const targetSheetId = spreadsheetId || DEFAULT_SPREADSHEET_ID;
 
-    const updated = guests.map((g) => {
-      if (g.id === currentGuest.id) {
-        return {
-          ...g,
-          rsvp: rsvpStatus,
-          lateMinutes: sanitizedLate,
-          note: guestNote.trim(),
-          updatedAt,
-        };
+    setIsSubmittingRsvp(true);
+    try {
+      let syncedToSheet = false;
+      let finalUpdatedAt = fallbackUpdatedAt;
+      let finalRowNumber = currentGuest.rowNumber;
+      let syncErrorMessage = '';
+
+      // 1. Primary path: sync server-side via Google Apps Script Web App (works for every guest without login)
+      const backendResult = await submitGuestRsvpToBackend({
+        spreadsheetId: targetSheetId,
+        sheetTitle: activeSheetTitle || undefined,
+        rowNumber: currentGuest.rowNumber,
+        guestName: currentGuest.name,
+        fullName: currentGuest.fullName,
+        rsvp: rsvpStatus,
+        lateMinutes: sanitizedLate,
+        note: cleanNote,
+      });
+
+      if (backendResult.ok) {
+        syncedToSheet = true;
+        finalUpdatedAt = backendResult.updatedAt || fallbackUpdatedAt;
+        finalRowNumber = backendResult.rowNumber || currentGuest.rowNumber;
+        setBackendSyncConfigured(true);
+        if (backendResult.sheetTitle && !activeSheetTitle) {
+          setActiveSheetTitle(backendResult.sheetTitle);
+          localStorage.setItem(SHEET_TAB_STORAGE_KEY, backendResult.sheetTitle);
+        }
+      } else {
+        syncErrorMessage = backendResult.error || '';
+        if (backendResult.configured === false) {
+          setBackendSyncConfigured(false);
+        }
+
+        // 2. Fallback path: direct Google Sheets API when organizer is signed in on this browser
+        const activeToken = token || getAccessToken();
+        if (activeToken && targetSheetId && activeSheetTitle && currentGuest.rowNumber >= 2) {
+          try {
+            const res = await updateGuestRsvpInSheet(
+              activeToken,
+              targetSheetId,
+              activeSheetTitle,
+              headers,
+              columnMap,
+              currentGuest.rowNumber,
+              {
+                rsvp: rsvpStatus,
+                lateMinutes: sanitizedLate,
+                note: cleanNote,
+                updatedAt: fallbackUpdatedAt,
+              },
+              headerRowNumber
+            );
+            setHeaders(res.headers);
+            setColumnMap(res.columnMap);
+            syncedToSheet = true;
+          } catch (err) {
+            console.error('Fallback Google Sheets sync error:', err);
+          }
+        }
       }
-      return g;
-    });
-    setGuests(updated);
-    setIsDropdownOpen(false);
-    setSubmittedRsvp({
-      name: currentGuest.name,
-      title: currentGuest.title,
-      unit: currentGuest.unit,
-      rsvp: rsvpStatus,
-      lateMinutes: sanitizedLate,
-      note: guestNote.trim(),
-      updatedAt,
-    });
-    window.scrollTo({ top: 0, behavior: 'smooth' });
 
-    // Background silent sync when Google Sheets session is active
-    const activeToken = token || getAccessToken();
-    if (activeToken && spreadsheetId && activeSheetTitle && currentGuest.rowNumber >= 2) {
-      try {
-        const res = await updateGuestRsvpInSheet(
-          activeToken,
-          spreadsheetId,
-          activeSheetTitle,
-          headers,
-          columnMap,
-          currentGuest.rowNumber,
-          {
+      const updated = guests.map((g) => {
+        if (g.id === currentGuest.id) {
+          return {
+            ...g,
+            rowNumber: finalRowNumber,
             rsvp: rsvpStatus,
             lateMinutes: sanitizedLate,
-            note: guestNote.trim(),
-            updatedAt,
-          },
-          headerRowNumber
+            note: cleanNote,
+            updatedAt: finalUpdatedAt,
+          };
+        }
+        return g;
+      });
+      setGuests(updated);
+      setIsDropdownOpen(false);
+      setSubmittedRsvp({
+        name: currentGuest.name,
+        title: currentGuest.title,
+        unit: currentGuest.unit,
+        rsvp: rsvpStatus,
+        lateMinutes: sanitizedLate,
+        note: cleanNote,
+        updatedAt: finalUpdatedAt,
+        syncedToSheet,
+      });
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+
+      if (syncedToSheet) {
+        showToast('Đã xác nhận và đồng bộ lên Google Sheets.', 'success');
+      } else {
+        showToast(
+          syncErrorMessage ||
+            'Đã lưu tạm trên thiết bị, nhưng chưa đồng bộ được lên Google Sheets.',
+          'error'
         );
-        setHeaders(res.headers);
-        setColumnMap(res.columnMap);
-      } catch (err) {
-        // Silent in background for delegate UI
-        console.error('Background Google Sheets sync error:', err);
       }
+    } finally {
+      setIsSubmittingRsvp(false);
     }
   };
 
@@ -793,6 +887,29 @@ export default function App() {
                       </span>
                     </div>
                   )}
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200/80">
+                    <span className="text-slate-500 font-semibold shrink-0">Đồng bộ hệ thống:</span>
+                    <span
+                      className={`inline-flex items-center gap-1.5 font-bold px-2.5 py-1 rounded-full text-[11px] ${
+                        submittedRsvp.syncedToSheet
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : 'bg-amber-100 text-amber-800'
+                      }`}
+                    >
+                      {submittedRsvp.syncedToSheet ? (
+                        <>
+                          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                          <span>Đã đồng bộ lên Google Sheets</span>
+                        </>
+                      ) : (
+                        <>
+                          <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                          <span>Chưa đồng bộ Google Sheets</span>
+                        </>
+                      )}
+                    </span>
+                  </div>
                 </div>
               </div>
 
@@ -992,10 +1109,20 @@ export default function App() {
                   <button
                     type="button"
                     onClick={handleSaveRsvp}
-                    className="w-full py-3.5 sm:py-4 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-black text-xs sm:text-sm shadow-lg shadow-blue-500/25 transition-transform active:scale-95 flex items-center justify-center gap-2"
+                    disabled={isSubmittingRsvp}
+                    className="w-full py-3.5 sm:py-4 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-60 text-white font-black text-xs sm:text-sm shadow-lg shadow-blue-500/25 transition-transform active:scale-95 flex items-center justify-center gap-2"
                   >
-                    <Check className="w-4 h-4 stroke-[3]" />
-                    <span>Xác Nhận</span>
+                    {isSubmittingRsvp ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <span>Đang đồng bộ...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Check className="w-4 h-4 stroke-[3]" />
+                        <span>Xác Nhận</span>
+                      </>
+                    )}
                   </button>
                 </div>
               )}
@@ -1036,6 +1163,8 @@ export default function App() {
         spreadsheetMeta={spreadsheetMeta}
         activeSheetTitle={activeSheetTitle}
         publicSheetError={publicSheetError}
+        guests={guests}
+        backendSyncConfigured={backendSyncConfigured}
         stats={stats}
         isLoading={isLoadingSheet}
         onConnectSpreadsheet={handleConnectSpreadsheet}

@@ -10,6 +10,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
+const DEFAULT_SPREADSHEET_ID = '1u32nVYPtzmFcMxWQKuE3Z7iulqxAJ6LFXZHFMGAGynU';
 const SESSION_TTL_MS = 8 * 60 * 60 * 1000; // 8 hours
 const RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000; // 15 minutes
 const MAX_FAILED_ATTEMPTS = 10;
@@ -197,6 +198,224 @@ async function startServer() {
       return;
     }
     res.json({ ok: true });
+  });
+
+  const parseAppsScriptJson = (text: string): Record<string, unknown> | null => {
+    const trimmed = text.trim();
+    if (!trimmed || trimmed.startsWith('<!DOCTYPE') || trimmed.startsWith('<html')) {
+      return null;
+    }
+    try {
+      const parsed = JSON.parse(trimmed);
+      return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null;
+    } catch {
+      return null;
+    }
+  };
+
+  app.get('/api/rsvp', async (req: Request, res: Response) => {
+    const scriptUrl = (process.env.GOOGLE_APPS_SCRIPT_URL || '').trim();
+    const scriptSecret = (process.env.GOOGLE_APPS_SCRIPT_SECRET || '').trim();
+    const defaultSpreadsheetId = (
+      process.env.GOOGLE_SHEET_ID ||
+      process.env.VITE_GOOGLE_SHEET_ID ||
+      DEFAULT_SPREADSHEET_ID
+    ).trim();
+
+    res.setHeader('Cache-Control', 'no-store');
+
+    if (String(req.query.statusOnly || '') === '1') {
+      res.json({
+        configured: Boolean(scriptUrl),
+        defaultSpreadsheetId,
+      });
+      return;
+    }
+
+    if (!scriptUrl) {
+      res.json({
+        ok: false,
+        configured: false,
+        defaultSpreadsheetId,
+        error: 'Chưa cấu hình GOOGLE_APPS_SCRIPT_URL trên máy chủ.',
+      });
+      return;
+    }
+
+    const spreadsheetId = String(req.query.spreadsheetId || '').trim() || defaultSpreadsheetId;
+    const sheetTitle = String(req.query.sheetTitle || '').trim();
+
+    try {
+      const targetUrl = new URL(scriptUrl);
+      if (spreadsheetId) targetUrl.searchParams.set('spreadsheetId', spreadsheetId);
+      if (sheetTitle) targetUrl.searchParams.set('sheetTitle', sheetTitle);
+      if (scriptSecret) targetUrl.searchParams.set('secret', scriptSecret);
+
+      const upstreamRes = await fetch(targetUrl.toString(), {
+        method: 'GET',
+        redirect: 'follow',
+        headers: { Accept: 'application/json' },
+      });
+      const parsed = parseAppsScriptJson(await upstreamRes.text());
+      if (!parsed) {
+        res.status(502).json({
+          ok: false,
+          configured: true,
+          error:
+            'Google Apps Script trả về trang HTML thay vì JSON. Hãy kiểm tra quyền truy cập Web App là "Bất kỳ ai (Anyone)".',
+        });
+        return;
+      }
+      if (!upstreamRes.ok || parsed.ok !== true) {
+        res.status(502).json({
+          ok: false,
+          configured: true,
+          error:
+            typeof parsed.error === 'string' && parsed.error
+              ? parsed.error
+              : `Không đọc được dữ liệu từ Google Apps Script (${upstreamRes.status}).`,
+        });
+        return;
+      }
+      res.json({
+        ok: true,
+        configured: true,
+        source: 'apps_script',
+        spreadsheetId: typeof parsed.spreadsheetId === 'string' ? parsed.spreadsheetId : spreadsheetId,
+        sheetTitle: typeof parsed.sheetTitle === 'string' ? parsed.sheetTitle : sheetTitle,
+        rows: Array.isArray(parsed.rows) ? parsed.rows : [],
+      });
+    } catch (err) {
+      res.status(502).json({
+        ok: false,
+        configured: true,
+        error:
+          err instanceof Error
+            ? `Lỗi kết nối Google Apps Script: ${err.message}`
+            : 'Lỗi kết nối Google Apps Script.',
+      });
+    }
+  });
+
+  app.post('/api/rsvp', async (req: Request, res: Response) => {
+    const scriptUrl = (process.env.GOOGLE_APPS_SCRIPT_URL || '').trim();
+    const scriptSecret = (process.env.GOOGLE_APPS_SCRIPT_SECRET || '').trim();
+    const defaultSpreadsheetId = (
+      process.env.GOOGLE_SHEET_ID ||
+      process.env.VITE_GOOGLE_SHEET_ID ||
+      DEFAULT_SPREADSHEET_ID
+    ).trim();
+
+    res.setHeader('Cache-Control', 'no-store');
+
+    if (!scriptUrl) {
+      res.status(503).json({
+        ok: false,
+        configured: false,
+        error:
+          'Chưa cấu hình biến môi trường GOOGLE_APPS_SCRIPT_URL. Vui lòng thiết lập để tự động đồng bộ về Google Sheets.',
+      });
+      return;
+    }
+
+    const rsvp = typeof req.body?.rsvp === 'string' ? req.body.rsvp.trim() : '';
+    if (rsvp !== 'yes' && rsvp !== 'no') {
+      res.status(400).json({ ok: false, error: 'Trạng thái xác nhận không hợp lệ.' });
+      return;
+    }
+
+    const rowNumber = Number(req.body?.rowNumber);
+    if (!Number.isInteger(rowNumber) || rowNumber < 2) {
+      res.status(400).json({ ok: false, error: 'Số dòng đại biểu (rowNumber) không hợp lệ.' });
+      return;
+    }
+
+    const guestName = typeof req.body?.guestName === 'string' ? req.body.guestName.trim() : '';
+    const fullName = typeof req.body?.fullName === 'string' ? req.body.fullName.trim() : '';
+    if (!guestName || guestName.length > 300 || fullName.length > 300) {
+      res.status(400).json({ ok: false, error: 'Tên đại biểu không hợp lệ.' });
+      return;
+    }
+
+    const rawLate = Number(req.body?.lateMinutes);
+    const lateMinutes =
+      rsvp === 'yes' && Number.isFinite(rawLate) && rawLate > 0
+        ? Math.min(480, Math.floor(rawLate))
+        : 0;
+
+    const note = typeof req.body?.note === 'string' ? req.body.note.trim() : '';
+    if (note.length > 500) {
+      res.status(400).json({ ok: false, error: 'Ghi chú tối đa 500 ký tự.' });
+      return;
+    }
+
+    const spreadsheetId =
+      typeof req.body?.spreadsheetId === 'string' && req.body.spreadsheetId.trim()
+        ? req.body.spreadsheetId.trim()
+        : defaultSpreadsheetId;
+    const sheetTitle = typeof req.body?.sheetTitle === 'string' ? req.body.sheetTitle.trim() : '';
+
+    try {
+      const upstreamRes = await fetch(scriptUrl, {
+        method: 'POST',
+        redirect: 'follow',
+        headers: {
+          'Content-Type': 'text/plain;charset=utf-8',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({
+          secret: scriptSecret,
+          spreadsheetId,
+          sheetTitle,
+          rowNumber,
+          guestName,
+          fullName,
+          rsvp,
+          lateMinutes,
+          note,
+        }),
+      });
+      const parsed = parseAppsScriptJson(await upstreamRes.text());
+      if (!parsed) {
+        res.status(502).json({
+          ok: false,
+          configured: true,
+          error:
+            'Google Apps Script trả về trang HTML thay vì JSON. Hãy kiểm tra quyền truy cập Web App là "Bất kỳ ai (Anyone)".',
+        });
+        return;
+      }
+      if (!upstreamRes.ok || parsed.ok !== true) {
+        res.status(502).json({
+          ok: false,
+          configured: true,
+          error:
+            typeof parsed.error === 'string' && parsed.error
+              ? parsed.error
+              : `Không thể ghi dữ liệu lên Google Sheets (${upstreamRes.status}).`,
+        });
+        return;
+      }
+      res.json({
+        ok: true,
+        configured: true,
+        rowNumber: typeof parsed.rowNumber === 'number' ? parsed.rowNumber : rowNumber,
+        sheetTitle: typeof parsed.sheetTitle === 'string' ? parsed.sheetTitle : sheetTitle,
+        rsvp,
+        lateMinutes,
+        note,
+        updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : '',
+      });
+    } catch (err) {
+      res.status(502).json({
+        ok: false,
+        configured: true,
+        error:
+          err instanceof Error
+            ? `Lỗi đồng bộ Google Sheets: ${err.message}`
+            : 'Lỗi đồng bộ Google Sheets.',
+      });
+    }
   });
 
   const isProd = process.env.NODE_ENV === 'production';

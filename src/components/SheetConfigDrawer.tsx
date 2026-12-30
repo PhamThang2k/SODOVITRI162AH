@@ -1,16 +1,22 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   Check,
+  CheckCircle2,
+  Clock,
   ExternalLink,
   FileSpreadsheet,
   Link2,
   Loader2,
   LogOut,
+  MessageSquare,
   RefreshCw,
+  Search,
+  Users,
   X,
 } from 'lucide-react';
-import { SpreadsheetMeta, extractSpreadsheetId } from '../lib/sheetsService';
+import { SheetGuest, SpreadsheetMeta, extractSpreadsheetId } from '../lib/sheetsService';
+import { normalizeVi } from '../lib/guestSearch';
 
 interface SheetConfigDrawerProps {
   open: boolean;
@@ -24,6 +30,8 @@ interface SheetConfigDrawerProps {
   spreadsheetMeta: SpreadsheetMeta | null;
   activeSheetTitle: string;
   publicSheetError: string | null;
+  guests: SheetGuest[];
+  backendSyncConfigured: boolean | null;
   stats: {
     total: number;
     yes: number;
@@ -73,6 +81,8 @@ export function SheetConfigDrawer({
   spreadsheetMeta,
   activeSheetTitle,
   publicSheetError,
+  guests,
+  backendSyncConfigured,
   stats,
   isLoading,
   onConnectSpreadsheet,
@@ -81,10 +91,27 @@ export function SheetConfigDrawer({
   onNotify,
 }: SheetConfigDrawerProps) {
   const [linkInput, setLinkInput] = useState(spreadsheetId);
+  const [statusFilter, setStatusFilter] = useState<'all' | 'yes' | 'no' | 'late' | 'pending'>(
+    'all'
+  );
+  const [guestSearch, setGuestSearch] = useState('');
 
   useEffect(() => {
     setLinkInput(spreadsheetId);
   }, [spreadsheetId, open]);
+
+  const filteredGuests = useMemo(() => {
+    const queryNorm = normalizeVi(guestSearch);
+    return guests.filter((g) => {
+      if (statusFilter === 'yes' && g.rsvp !== 'yes') return false;
+      if (statusFilter === 'no' && g.rsvp !== 'no') return false;
+      if (statusFilter === 'late' && !(g.rsvp === 'yes' && g.lateMinutes > 0)) return false;
+      if (statusFilter === 'pending' && g.rsvp !== 'pending') return false;
+      if (!queryNorm) return true;
+      const haystack = normalizeVi(`${g.name} ${g.title} ${g.unit} ${g.note}`);
+      return haystack.includes(queryNorm);
+    });
+  }, [guests, statusFilter, guestSearch]);
 
   if (!open) return null;
 
@@ -108,7 +135,7 @@ export function SheetConfigDrawer({
       role="dialog"
       aria-modal="true"
     >
-      <div className="bg-white w-full sm:max-w-md md:max-w-lg h-[100dvh] shadow-2xl flex flex-col text-slate-900 overflow-hidden">
+      <div className="bg-white w-full sm:max-w-xl md:max-w-2xl h-[100dvh] shadow-2xl flex flex-col text-slate-900 overflow-hidden">
         {/* Header */}
         <div className="pt-[max(0.875rem,env(safe-area-inset-top))] pb-3.5 sm:py-4 pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] sm:px-6 border-b border-slate-200 flex items-center justify-between gap-3 bg-slate-50">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -171,29 +198,204 @@ export function SheetConfigDrawer({
             </div>
           ) : (
             <>
-              {/* Live Summary Stats (private to organizer) */}
+              {/* Auto-Sync Status Banner */}
+              {backendSyncConfigured === true && (
+                <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-3.5 text-xs text-emerald-950 flex items-start gap-2.5">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                  <span className="leading-relaxed">
+                    <strong>Đồng bộ tự động đang BẬT:</strong> Khi khách mời bấm Xác Nhận (không cần
+                    đăng nhập Google), dữ liệu sẽ được ghi trực tiếp vào Google Sheets.
+                  </span>
+                </div>
+              )}
+              {backendSyncConfigured === false && (
+                <div className="bg-amber-50 border border-amber-300 rounded-2xl p-3.5 text-xs text-amber-950 flex items-start gap-2.5">
+                  <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                  <span className="leading-relaxed">
+                    <strong>Chưa bật đồng bộ tự động cho khách mời:</strong> Hãy triển khai{' '}
+                    <code className="font-mono font-bold">google-apps-script/Code.gs</code> và thêm
+                    biến môi trường <code className="font-mono font-bold">GOOGLE_APPS_SCRIPT_URL</code>{' '}
+                    trên Vercel rồi Redeploy.
+                  </span>
+                </div>
+              )}
+
+              {/* Live Summary Stats (clickable filters) */}
               <div className="grid grid-cols-3 sm:grid-cols-5 gap-1.5 text-center">
-                <div className="bg-slate-50 border border-slate-200 rounded-xl py-2 px-1">
+                <button
+                  type="button"
+                  onClick={() => setStatusFilter('all')}
+                  className={`bg-slate-50 border rounded-xl py-2 px-1 transition-all ${
+                    statusFilter === 'all'
+                      ? 'border-slate-500 ring-2 ring-slate-300'
+                      : 'border-slate-200 hover:border-slate-300'
+                  }`}
+                >
                   <div className="text-sm font-black text-slate-900 tabular-nums">{stats.total}</div>
                   <div className="text-[9px] font-bold text-slate-500 uppercase">Tổng</div>
-                </div>
-                <div className="bg-emerald-50 border border-emerald-200 rounded-xl py-2 px-1">
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setStatusFilter('yes')}
+                  className={`bg-emerald-50 border rounded-xl py-2 px-1 transition-all ${
+                    statusFilter === 'yes'
+                      ? 'border-emerald-500 ring-2 ring-emerald-200'
+                      : 'border-emerald-200 hover:border-emerald-300'
+                  }`}
+                >
                   <div className="text-sm font-black text-emerald-700 tabular-nums">{stats.yes}</div>
                   <div className="text-[9px] font-bold text-emerald-700 uppercase">Tham gia</div>
-                </div>
-                <div className="bg-red-50 border border-red-200 rounded-xl py-2 px-1">
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setStatusFilter('no')}
+                  className={`bg-red-50 border rounded-xl py-2 px-1 transition-all ${
+                    statusFilter === 'no'
+                      ? 'border-red-500 ring-2 ring-red-200'
+                      : 'border-red-200 hover:border-red-300'
+                  }`}
+                >
                   <div className="text-sm font-black text-red-700 tabular-nums">{stats.no}</div>
                   <div className="text-[9px] font-bold text-red-700 uppercase">Vắng</div>
-                </div>
-                <div className="bg-amber-50 border border-amber-200 rounded-xl py-2 px-1">
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setStatusFilter('late')}
+                  className={`bg-amber-50 border rounded-xl py-2 px-1 transition-all ${
+                    statusFilter === 'late'
+                      ? 'border-amber-500 ring-2 ring-amber-200'
+                      : 'border-amber-200 hover:border-amber-300'
+                  }`}
+                >
                   <div className="text-sm font-black text-amber-700 tabular-nums">{stats.late}</div>
                   <div className="text-[9px] font-bold text-amber-700 uppercase">Muộn</div>
-                </div>
-                <div className="bg-blue-50 border border-blue-200 rounded-xl py-2 px-1">
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setStatusFilter('pending')}
+                  className={`bg-blue-50 border rounded-xl py-2 px-1 transition-all ${
+                    statusFilter === 'pending'
+                      ? 'border-blue-500 ring-2 ring-blue-200'
+                      : 'border-blue-200 hover:border-blue-300'
+                  }`}
+                >
                   <div className="text-sm font-black text-blue-700 tabular-nums">{stats.pending}</div>
                   <div className="text-[9px] font-bold text-blue-700 uppercase">Chưa XN</div>
-                </div>
+                </button>
               </div>
+
+              {/* Live Guest RSVP List on App */}
+              <section className="space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-slate-700">
+                    <Users className="w-4 h-4 text-emerald-600" />
+                    <span>Danh sách xác nhận trên App</span>
+                  </div>
+                  <span className="text-[11px] font-bold text-slate-500 tabular-nums">
+                    Hiển thị {filteredGuests.length} / {guests.length} đại biểu
+                  </span>
+                </div>
+
+                <div className="relative">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    placeholder="Tìm theo tên, chức vụ hoặc ghi chú..."
+                    value={guestSearch}
+                    onChange={(e) => setGuestSearch(e.target.value)}
+                    className="w-full bg-slate-50 border border-slate-300 rounded-xl pl-9 pr-3 py-2 text-base sm:text-xs text-slate-900 font-medium focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {(
+                    [
+                      { id: 'all', label: 'Tất cả' },
+                      { id: 'yes', label: 'Có tham gia' },
+                      { id: 'no', label: 'Không tham gia' },
+                      { id: 'late', label: 'Đến muộn' },
+                      { id: 'pending', label: 'Chưa XN' },
+                    ] as const
+                  ).map((chip) => (
+                    <button
+                      key={chip.id}
+                      type="button"
+                      onClick={() => setStatusFilter(chip.id)}
+                      className={`px-2.5 py-1 rounded-full text-[11px] font-bold border transition-colors ${
+                        statusFilter === chip.id
+                          ? 'bg-slate-900 text-white border-slate-900'
+                          : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'
+                      }`}
+                    >
+                      {chip.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="max-h-[40vh] overflow-y-auto border border-slate-200 rounded-2xl divide-y divide-slate-100 bg-white">
+                  {filteredGuests.length > 0 ? (
+                    filteredGuests.map((g) => (
+                      <div key={g.id} className="p-3 space-y-1.5 hover:bg-slate-50/80 transition-colors">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0 flex-1">
+                            <p className="text-xs font-extrabold text-slate-900 leading-snug break-words">
+                              {g.name}
+                            </p>
+                            {g.title && (
+                              <p className="text-[11px] font-medium text-slate-500 leading-snug break-words">
+                                {g.title}
+                              </p>
+                            )}
+                          </div>
+                          <div className="flex flex-col items-end gap-1 shrink-0">
+                            {g.rsvp === 'yes' ? (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-100 text-emerald-800 whitespace-nowrap">
+                                Có tham gia
+                              </span>
+                            ) : g.rsvp === 'no' ? (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-red-100 text-red-700 whitespace-nowrap">
+                                Không tham gia
+                              </span>
+                            ) : (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-500 whitespace-nowrap">
+                                Chưa XN
+                              </span>
+                            )}
+                            {g.rsvp === 'yes' && g.lateMinutes > 0 && (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 whitespace-nowrap">
+                                Muộn {g.lateMinutes} phút
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        {(g.note || g.updatedAt) && (
+                          <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-[11px] text-slate-500">
+                            {g.note ? (
+                              <span className="inline-flex items-start gap-1 text-slate-700 min-w-0 break-words">
+                                <MessageSquare className="w-3 h-3 shrink-0 mt-0.5 text-slate-400" />
+                                <span>{g.note}</span>
+                              </span>
+                            ) : (
+                              <span />
+                            )}
+                            {g.updatedAt && (
+                              <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-slate-400 shrink-0">
+                                <Clock className="w-3 h-3 shrink-0" />
+                                <span>{g.updatedAt}</span>
+                              </span>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    ))
+                  ) : (
+                    <div className="p-6 text-center text-xs text-slate-500">
+                      Không có đại biểu phù hợp với bộ lọc hiện tại.
+                    </div>
+                  )}
+                </div>
+              </section>
 
               {/* Connect Existing Sheet */}
               <section className="space-y-3">
