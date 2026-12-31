@@ -59,11 +59,13 @@ export interface BackendSyncStatus {
 }
 
 export interface SubmitRsvpBackendPayload {
+  mode?: 'update' | 'append';
   spreadsheetId?: string;
   sheetTitle?: string;
-  rowNumber: number;
+  rowNumber?: number;
   guestName: string;
   fullName?: string;
+  guestUnit?: string;
   rsvp: 'yes' | 'no';
   lateMinutes: number;
   note: string;

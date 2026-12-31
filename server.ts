@@ -322,22 +322,29 @@ async function startServer() {
       return;
     }
 
+    const mode = req.body?.mode === 'append' ? 'append' : 'update';
     const rsvp = typeof req.body?.rsvp === 'string' ? req.body.rsvp.trim() : '';
     if (rsvp !== 'yes' && rsvp !== 'no') {
       res.status(400).json({ ok: false, error: 'Trạng thái xác nhận không hợp lệ.' });
       return;
     }
 
-    const rowNumber = Number(req.body?.rowNumber);
-    if (!Number.isInteger(rowNumber) || rowNumber < 2) {
+    const rawRow = Number(req.body?.rowNumber);
+    const rowNumber = mode === 'append' ? 0 : rawRow;
+    if (mode === 'update' && (!Number.isInteger(rowNumber) || rowNumber < 2)) {
       res.status(400).json({ ok: false, error: 'Số dòng đại biểu (rowNumber) không hợp lệ.' });
       return;
     }
 
     const guestName = typeof req.body?.guestName === 'string' ? req.body.guestName.trim() : '';
     const fullName = typeof req.body?.fullName === 'string' ? req.body.fullName.trim() : '';
-    if (!guestName || guestName.length > 300 || fullName.length > 300) {
-      res.status(400).json({ ok: false, error: 'Tên đại biểu không hợp lệ.' });
+    const guestUnit = typeof req.body?.guestUnit === 'string' ? req.body.guestUnit.trim() : '';
+    if (!guestName || guestName.length > 300 || fullName.length > 300 || guestUnit.length > 250) {
+      res.status(400).json({ ok: false, error: 'Thông tin đại biểu không hợp lệ.' });
+      return;
+    }
+    if (mode === 'append' && (guestName.match(/\p{L}/gu) || []).length < 2) {
+      res.status(400).json({ ok: false, error: 'Vui lòng nhập đầy đủ họ và tên đại biểu.' });
       return;
     }
 
@@ -369,11 +376,13 @@ async function startServer() {
         },
         body: JSON.stringify({
           secret: scriptSecret,
+          mode,
           spreadsheetId,
           sheetTitle,
           rowNumber,
           guestName,
           fullName,
+          guestUnit,
           rsvp,
           lateMinutes,
           note,
@@ -403,6 +412,7 @@ async function startServer() {
       res.json({
         ok: true,
         configured: true,
+        mode,
         rowNumber: typeof parsed.rowNumber === 'number' ? parsed.rowNumber : rowNumber,
         sheetTitle: typeof parsed.sheetTitle === 'string' ? parsed.sheetTitle : sheetTitle,
         rsvp,

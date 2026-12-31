@@ -231,6 +231,39 @@ function detectHeaderAndColumns_(rows) {
     );
   });
 
+  var titleIdx = findHeaderIndex_(normalized, function (h) {
+    return (
+      h.indexOf('chuc vu') !== -1 ||
+      h.indexOf('chuc danh') !== -1 ||
+      h.indexOf('title') !== -1 ||
+      h.indexOf('position') !== -1
+    );
+  });
+
+  var inviteLevelIdx = findHeaderIndex_(normalized, function (h) {
+    return (
+      h.indexOf('cap moi') !== -1 ||
+      h.indexOf('don vi moi') !== -1 ||
+      h.indexOf('nguon moi') !== -1 ||
+      h.indexOf('invite level') !== -1
+    );
+  });
+
+  var unitIdx = findHeaderIndex_(normalized, function (h) {
+    return (
+      h.indexOf('don vi moi') === -1 &&
+      (h.indexOf('don vi') !== -1 ||
+        h.indexOf('co quan') !== -1 ||
+        h.indexOf('to chuc') !== -1 ||
+        h.indexOf('unit') !== -1 ||
+        h.indexOf('organization') !== -1)
+    );
+  });
+
+  var sttIdx = findHeaderIndex_(normalized, function (h) {
+    return h === 'stt' || h === 'tt' || h === 'so tt' || h === 'no';
+  });
+
   var noIdx = findHeaderIndex_(normalized, function (h) {
     return h.indexOf('khong tham gia') !== -1 || h.indexOf('vang') !== -1 || h.indexOf('absent') !== -1;
   });
@@ -291,14 +324,32 @@ function detectHeaderAndColumns_(rows) {
     nameIdx = bestCol;
   }
 
+  if (sttIdx === -1 && nameIdx > 0) {
+    var numCount = 0;
+    var nonEmptyCount = 0;
+    for (var sIdx = headerRowIndex + 1; sIdx < Math.min(rows.length, headerRowIndex + 25); sIdx++) {
+      var sVal = String((rows[sIdx] || [])[0] || '').trim();
+      if (!sVal) continue;
+      nonEmptyCount++;
+      if (/^\d+$/.test(sVal)) numCount++;
+    }
+    if (nonEmptyCount > 0 && numCount >= Math.ceil(nonEmptyCount * 0.7)) {
+      sttIdx = 0;
+    }
+  }
+
   return {
     headerRowIndex: headerRowIndex,
     headerRowNumber: headerRowIndex + 1,
     headers: headers,
     columnMap: {
+      sttIdx: sttIdx,
       salutationIdx: salutationIdx,
       rankIdx: rankIdx,
       nameIdx: nameIdx,
+      titleIdx: titleIdx,
+      unitIdx: unitIdx,
+      inviteLevelIdx: inviteLevelIdx,
       yesIdx: yesIdx,
       noIdx: noIdx,
       lateIdx: lateIdx,
@@ -424,13 +475,31 @@ function doPost(e) {
       return jsonResponse_({ ok: false, error: 'Sai khóa bảo mật đồng bộ.' });
     }
 
+    var mode = String(body.mode || 'update').trim();
+    if (mode !== 'append') {
+      mode = 'update';
+    }
+
     var rsvp = String(body.rsvp || '').trim();
     if (rsvp !== 'yes' && rsvp !== 'no') {
       return jsonResponse_({ ok: false, error: 'Trạng thái xác nhận không hợp lệ.' });
     }
 
-    var guestName = String(body.guestName || '').trim().slice(0, 300);
-    var fullName = String(body.fullName || '').trim().slice(0, 300);
+    var guestName = String(body.guestName || '')
+      .replace(/[\r\n]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 300);
+    var fullName = String(body.fullName || '')
+      .replace(/[\r\n]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 300);
+    var guestUnit = String(body.guestUnit || '')
+      .replace(/[\r\n]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 250);
     if (!guestName && !fullName) {
       return jsonResponse_({ ok: false, error: 'Thiếu thông tin họ tên đại biểu.' });
     }
@@ -465,57 +534,144 @@ function doPost(e) {
     var detected = detectHeaderAndColumns_(rows);
     var cm = ensureAttendanceColumns_(sheet, detected);
 
-    var targetNorms = [];
-    var normGuest = normalizeText_(guestName);
-    var normFull = normalizeText_(fullName);
-    var normGuestPart = normalizeText_(extractNamePart_(guestName));
-    if (normGuest) targetNorms.push(normGuest);
-    if (normFull && targetNorms.indexOf(normFull) === -1) targetNorms.push(normFull);
-    if (normGuestPart && targetNorms.indexOf(normGuestPart) === -1) targetNorms.push(normGuestPart);
-
-    var targetRow = -1;
-
-    // 1. Ưu tiên kiểm tra dòng được gửi lên nếu khớp tên đại biểu
-    if (
-      isFinite(requestedRow) &&
-      requestedRow > detected.headerRowNumber &&
-      requestedRow <= rows.length
-    ) {
-      var reqNorms = buildRowCandidateNorms_(rows[requestedRow - 1], cm);
-      if (isExactMatch_(reqNorms, targetNorms) || isBoundaryMatch_(reqNorms, targetNorms)) {
-        targetRow = requestedRow;
-      }
-    }
-
-    // 2. Nếu dòng bị lệch (do BTC thêm/xóa dòng trên Sheet), tự tìm lại theo tên
-    if (targetRow === -1) {
-      var fallbackRow = -1;
-      for (var i = detected.headerRowIndex + 1; i < rows.length; i++) {
-        var rowNorms = buildRowCandidateNorms_(rows[i], cm);
-        if (isExactMatch_(rowNorms, targetNorms)) {
-          targetRow = i + 1;
-          break;
-        }
-        if (fallbackRow === -1 && isBoundaryMatch_(rowNorms, targetNorms)) {
-          fallbackRow = i + 1;
-        }
-      }
-      if (targetRow === -1 && fallbackRow !== -1) {
-        targetRow = fallbackRow;
-      }
-    }
-
-    if (targetRow === -1) {
-      return jsonResponse_({
-        ok: false,
-        error: 'Không tìm thấy dòng đại biểu tương ứng trong Google Sheet.',
-      });
-    }
-
     var updatedAt = Utilities.formatDate(new Date(), TIMEZONE, 'HH:mm:ss dd/MM/yyyy');
     var yesVal = rsvp === 'yes' ? 'X' : '';
     var noVal = rsvp === 'no' ? 'X' : '';
     var lateVal = rsvp === 'yes' && lateMinutes > 0 ? lateMinutes : '';
+
+    var targetRow = -1;
+
+    if (mode === 'append') {
+      var cleanDisplayName = (guestName || fullName).replace(/:/g, ' ').replace(/\s+/g, ' ').trim();
+      var combinedLabel = guestUnit ? cleanDisplayName + ' - ' + guestUnit : cleanDisplayName;
+      var normCombinedTarget = normalizeText_(combinedLabel);
+      var normNameTarget = normalizeText_(cleanDisplayName);
+
+      // Check if an identical guest row already exists (prevents duplicates on repeat submit)
+      var supplementHeaderIdx = -1;
+      for (var j = detected.headerRowIndex + 1; j < rows.length; j++) {
+        var existingRaw = String((rows[j] || [])[cm.nameIdx] || '').trim();
+        if (!existingRaw) continue;
+        var normExisting = normalizeText_(existingRaw);
+        if (normExisting.indexOf('khach moi bo sung') !== -1) {
+          supplementHeaderIdx = j;
+          continue;
+        }
+        var existingNorms = buildRowCandidateNorms_(rows[j], cm);
+        if (
+          normExisting === normCombinedTarget ||
+          (!guestUnit && existingNorms.normPart === normNameTarget)
+        ) {
+          targetRow = j + 1;
+          break;
+        }
+      }
+
+      if (targetRow === -1) {
+        var totalCols = Math.max(detected.headers.length, sheet.getLastColumn(), cm.updatedAtIdx + 1);
+        var templateRow = rows.length > detected.headerRowNumber ? rows.length : -1;
+        var nextStt = 1;
+
+        if (supplementHeaderIdx === -1) {
+          var sectionRow = rows.length + 1;
+          sheet
+            .getRange(sectionRow, cm.nameIdx + 1)
+            .setValue('VI. KHÁCH MỜI BỔ SUNG:')
+            .setFontWeight('bold');
+          targetRow = sectionRow + 1;
+        } else {
+          var maxStt = 0;
+          var countAfter = 0;
+          for (var k = supplementHeaderIdx + 1; k < rows.length; k++) {
+            var afterName = String((rows[k] || [])[cm.nameIdx] || '').trim();
+            if (!afterName) continue;
+            countAfter++;
+            if (cm.sttIdx !== -1) {
+              var parsedStt = parseInt(String((rows[k] || [])[cm.sttIdx] || '').trim(), 10);
+              if (isFinite(parsedStt) && parsedStt > maxStt) {
+                maxStt = parsedStt;
+              }
+            }
+          }
+          nextStt = maxStt > 0 ? maxStt + 1 : countAfter + 1;
+          targetRow = rows.length + 1;
+        }
+
+        if (templateRow !== -1) {
+          try {
+            sheet
+              .getRange(templateRow, 1, 1, totalCols)
+              .copyTo(
+                sheet.getRange(targetRow, 1, 1, totalCols),
+                SpreadsheetApp.CopyPasteType.PASTE_FORMAT,
+                false
+              );
+            sheet.getRange(targetRow, 1, 1, totalCols).setFontWeight('normal').setBackground(null);
+          } catch (fmtErr) {
+            // Ignore formatting copy issues
+          }
+        }
+
+        if (cm.sttIdx !== -1) {
+          sheet.getRange(targetRow, cm.sttIdx + 1).setValue(nextStt);
+        }
+        sheet.getRange(targetRow, cm.nameIdx + 1).setNumberFormat('@').setValue(combinedLabel);
+        if (cm.titleIdx !== -1 && guestUnit) {
+          sheet.getRange(targetRow, cm.titleIdx + 1).setNumberFormat('@').setValue(guestUnit);
+        }
+        if (cm.unitIdx !== -1 && guestUnit) {
+          sheet.getRange(targetRow, cm.unitIdx + 1).setNumberFormat('@').setValue(guestUnit);
+        }
+        if (cm.inviteLevelIdx !== -1) {
+          sheet.getRange(targetRow, cm.inviteLevelIdx + 1).setValue('Bổ sung');
+        }
+      }
+    } else {
+      var targetNorms = [];
+      var normGuest = normalizeText_(guestName);
+      var normFull = normalizeText_(fullName);
+      var normGuestPart = normalizeText_(extractNamePart_(guestName));
+      if (normGuest) targetNorms.push(normGuest);
+      if (normFull && targetNorms.indexOf(normFull) === -1) targetNorms.push(normFull);
+      if (normGuestPart && targetNorms.indexOf(normGuestPart) === -1) targetNorms.push(normGuestPart);
+
+      // 1. Ưu tiên kiểm tra dòng được gửi lên nếu khớp tên đại biểu
+      if (
+        isFinite(requestedRow) &&
+        requestedRow > detected.headerRowNumber &&
+        requestedRow <= rows.length
+      ) {
+        var reqNorms = buildRowCandidateNorms_(rows[requestedRow - 1], cm);
+        if (isExactMatch_(reqNorms, targetNorms) || isBoundaryMatch_(reqNorms, targetNorms)) {
+          targetRow = requestedRow;
+        }
+      }
+
+      // 2. Nếu dòng bị lệch (do BTC thêm/xóa dòng trên Sheet), tự tìm lại theo tên
+      if (targetRow === -1) {
+        var fallbackRow = -1;
+        for (var i = detected.headerRowIndex + 1; i < rows.length; i++) {
+          var rowNorms = buildRowCandidateNorms_(rows[i], cm);
+          if (isExactMatch_(rowNorms, targetNorms)) {
+            targetRow = i + 1;
+            break;
+          }
+          if (fallbackRow === -1 && isBoundaryMatch_(rowNorms, targetNorms)) {
+            fallbackRow = i + 1;
+          }
+        }
+        if (targetRow === -1 && fallbackRow !== -1) {
+          targetRow = fallbackRow;
+        }
+      }
+
+      if (targetRow === -1) {
+        return jsonResponse_({
+          ok: false,
+          error: 'Không tìm thấy dòng đại biểu tương ứng trong Google Sheet.',
+        });
+      }
+    }
 
     sheet.getRange(targetRow, cm.yesIdx + 1).setValue(yesVal);
     sheet.getRange(targetRow, cm.noIdx + 1).setValue(noVal);
@@ -527,6 +683,7 @@ function doPost(e) {
 
     return jsonResponse_({
       ok: true,
+      mode: mode,
       rowNumber: targetRow,
       sheetTitle: sheet.getName(),
       rsvp: rsvp,

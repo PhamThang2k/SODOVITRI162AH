@@ -6,6 +6,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  ArrowLeft,
   Check,
   CheckCircle2,
   Clock,
@@ -13,6 +14,7 @@ import {
   Lock,
   Search,
   UserCheck,
+  UserPlus,
   X,
 } from 'lucide-react';
 import { User } from 'firebase/auth';
@@ -228,6 +230,9 @@ export default function App() {
 
   const [searchQuery, setSearchQuery] = useState('');
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
+  const [isAddingNewGuest, setIsAddingNewGuest] = useState(false);
+  const [newGuestName, setNewGuestName] = useState('');
+  const [newGuestUnit, setNewGuestUnit] = useState('');
 
   // Private organizer drawer state (passcode authentication)
   const [isConfigOpen, setIsConfigOpen] = useState<boolean>(() => {
@@ -668,6 +673,7 @@ export default function App() {
 
   const handleSelectGuest = (id: string) => {
     setSelectedId(id);
+    setIsAddingNewGuest(false);
     setSubmittedRsvp(null);
     setIsDropdownOpen(false);
     setSearchQuery('');
@@ -676,8 +682,119 @@ export default function App() {
     window.history.pushState(null, '', `${window.location.pathname}?${params.toString()}`);
   };
 
+  const handleStartAddNewGuest = (prefill?: string) => {
+    setSelectedId('');
+    setSubmittedRsvp(null);
+    setIsDropdownOpen(false);
+    setIsAddingNewGuest(true);
+    setNewGuestName((prefill ?? searchQuery).replace(/\s+/g, ' ').trim());
+    setNewGuestUnit('');
+    setRsvpStatus('pending');
+    setLateMinutes(0);
+    setGuestNote('');
+  };
+
   // Delegate RSVP Save (updates UI immediately like the original flow; syncs silently in background to Google Sheets)
   const handleSaveRsvp = () => {
+    if (isAddingNewGuest) {
+      const cleanName = newGuestName.replace(/[\r\n]+/g, ' ').replace(/:/g, ' ').replace(/\s+/g, ' ').trim();
+      const cleanUnit = newGuestUnit.replace(/[\r\n]+/g, ' ').replace(/\s+/g, ' ').trim();
+      if ((cleanName.match(/\p{L}/gu) || []).length < 2) {
+        showToast('Vui lòng nhập đầy đủ họ và tên đại biểu.', 'info');
+        return;
+      }
+      if (!cleanUnit) {
+        showToast('Vui lòng nhập chức vụ hoặc đơn vị công tác.', 'info');
+        return;
+      }
+      if (rsvpStatus !== 'yes' && rsvpStatus !== 'no') {
+        showToast('Vui lòng chọn "Có tham gia" hoặc "Không tham gia".', 'info');
+        return;
+      }
+
+      const sanitizedLate =
+        rsvpStatus === 'yes' ? Math.max(0, Math.floor(Number(lateMinutes) || 0)) : 0;
+      const cleanNote = guestNote.trim();
+      const initialUpdatedAt = new Date().toLocaleString('vi-VN');
+      const targetSheetId = spreadsheetId || DEFAULT_SPREADSHEET_ID;
+      const tempId = `new-${Date.now()}`;
+
+      const newGuest: SheetGuest = {
+        id: tempId,
+        rowNumber: 0,
+        name: cleanName,
+        salutation: '',
+        rank: '',
+        fullName: cleanName,
+        title: cleanUnit,
+        unit: cleanUnit,
+        inviteLevel: 'Bổ sung',
+        region: 'VI. KHÁCH MỜI BỔ SUNG',
+        rsvp: rsvpStatus,
+        lateMinutes: sanitizedLate,
+        note: cleanNote,
+        updatedAt: initialUpdatedAt,
+      };
+
+      setGuests((prev) => [...prev, newGuest]);
+      setSelectedId(tempId);
+      setIsAddingNewGuest(false);
+      setIsDropdownOpen(false);
+      setSearchQuery('');
+      setNewGuestName('');
+      setNewGuestUnit('');
+      setSubmittedRsvp({
+        name: cleanName,
+        title: cleanUnit,
+        unit: cleanUnit,
+        rsvp: rsvpStatus,
+        lateMinutes: sanitizedLate,
+        note: cleanNote,
+        updatedAt: initialUpdatedAt,
+      });
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+
+      // Append new guest silently to the bottom of Google Sheets
+      void (async () => {
+        try {
+          const backendResult = await submitGuestRsvpToBackend({
+            mode: 'append',
+            spreadsheetId: targetSheetId,
+            sheetTitle: activeSheetTitle || undefined,
+            guestName: cleanName,
+            fullName: cleanName,
+            guestUnit: cleanUnit,
+            rsvp: rsvpStatus,
+            lateMinutes: sanitizedLate,
+            note: cleanNote,
+          });
+          if (backendResult.ok && backendResult.rowNumber) {
+            const realRow = backendResult.rowNumber;
+            const realId = String(realRow);
+            const realUpdatedAt = backendResult.updatedAt || initialUpdatedAt;
+            setBackendSyncConfigured(true);
+            if (backendResult.sheetTitle && !activeSheetTitle) {
+              setActiveSheetTitle(backendResult.sheetTitle);
+              localStorage.setItem(SHEET_TAB_STORAGE_KEY, backendResult.sheetTitle);
+            }
+            setGuests((prev) =>
+              prev.map((g) =>
+                g.id === tempId
+                  ? { ...g, id: realId, rowNumber: realRow, updatedAt: realUpdatedAt }
+                  : g
+              )
+            );
+            setSelectedId((prev) => (prev === tempId ? realId : prev));
+          } else {
+            console.error('Background append guest sync error:', backendResult.error);
+          }
+        } catch (err) {
+          console.error('Background append guest sync error:', err);
+        }
+      })();
+      return;
+    }
+
     if (!currentGuest) return;
     if (rsvpStatus !== 'yes' && rsvpStatus !== 'no') {
       showToast('Vui lòng chọn "Có tham gia" hoặc "Không tham gia".', 'info');
@@ -1113,12 +1230,97 @@ export default function App() {
                         </div>
                       )}
                     </div>
+                    <button
+                      type="button"
+                      onClick={() => handleStartAddNewGuest(searchQuery)}
+                      className="w-full px-3 sm:px-4 py-3 bg-blue-50/90 hover:bg-blue-100 text-blue-800 font-bold text-xs sm:text-[13px] flex items-center justify-center gap-2 transition-colors border-t-2 border-blue-200"
+                    >
+                      <UserPlus className="w-4 h-4 shrink-0" />
+                      <span>
+                        {searchQuery.trim()
+                          ? `Không thấy "${searchQuery.trim()}"? Tự nhập họ tên & đơn vị`
+                          : 'Không thấy tên trong danh sách? Tự nhập họ tên & đơn vị'}
+                      </span>
+                    </button>
+                  </div>
+                )}
+
+                {/* Always-visible helper trigger when not currently adding a new guest */}
+                {!isAddingNewGuest && !isDropdownOpen && (
+                  <div className="mt-2.5 text-center">
+                    <button
+                      type="button"
+                      onClick={() => handleStartAddNewGuest(searchQuery)}
+                      className="inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-full bg-slate-100 hover:bg-blue-50 border border-slate-300 hover:border-blue-300 text-slate-700 hover:text-blue-800 text-[11px] sm:text-xs font-bold transition-colors"
+                    >
+                      <UserPlus className="w-3.5 h-3.5 shrink-0" />
+                      <span>
+                        {searchQuery.trim()
+                          ? `Không tìm thấy "${searchQuery.trim()}"? Tự thêm thông tin`
+                          : 'Không tìm thấy tên trong danh sách? Tự thêm thông tin'}
+                      </span>
+                    </button>
                   </div>
                 )}
               </div>
 
+              {/* Self-Add Guest Form (when delegate name is not in the preloaded list) */}
+              {isAddingNewGuest && (
+                <div className="bg-gradient-to-br from-blue-50 via-indigo-50/70 to-blue-50 border-2 border-blue-300 rounded-2xl p-4 sm:p-5 md:p-6 space-y-3.5 sm:space-y-4 animate-fadeIn shadow-inner">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-blue-950 text-[11px] sm:text-xs font-extrabold uppercase tracking-wider">
+                      <UserPlus className="w-4 h-4 text-blue-600 shrink-0" />
+                      <span>Thông tin đại biểu bổ sung</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setIsAddingNewGuest(false)}
+                      className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-500 hover:text-blue-700 transition-colors"
+                    >
+                      <ArrowLeft className="w-3.5 h-3.5" />
+                      <span>Quay lại</span>
+                    </button>
+                  </div>
+
+                  <div className="space-y-3">
+                    <div>
+                      <label
+                        htmlFor="new-guest-name"
+                        className="block text-[11px] sm:text-xs font-bold text-slate-700 mb-1"
+                      >
+                        Họ và tên <span className="text-red-500">*</span>
+                      </label>
+                      <input
+                        id="new-guest-name"
+                        type="text"
+                        placeholder="VD: Đồng chí Đại tá Lê Văn Đồng"
+                        value={newGuestName}
+                        onChange={(e) => setNewGuestName(e.target.value)}
+                        className="w-full bg-white border border-blue-300 rounded-xl px-3.5 py-2.5 text-base sm:text-sm text-slate-900 font-semibold focus:outline-none focus:border-blue-500"
+                      />
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="new-guest-unit"
+                        className="block text-[11px] sm:text-xs font-bold text-slate-700 mb-1"
+                      >
+                        Chức vụ / Đơn vị công tác <span className="text-red-500">*</span>
+                      </label>
+                      <input
+                        id="new-guest-unit"
+                        type="text"
+                        placeholder="VD: Lữ đoàn 162, Vùng 4 Hải quân"
+                        value={newGuestUnit}
+                        onChange={(e) => setNewGuestUnit(e.target.value)}
+                        className="w-full bg-white border border-blue-300 rounded-xl px-3.5 py-2.5 text-base sm:text-sm text-slate-900 font-semibold focus:outline-none focus:border-blue-500"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+
               {/* Selected Guest Details */}
-              {currentGuest && (
+              {currentGuest && !isAddingNewGuest && (
                 <div className="bg-gradient-to-br from-blue-50 via-indigo-50/70 to-blue-50 border-2 border-blue-300 rounded-2xl p-4 sm:p-6 md:p-7 text-center space-y-1.5 sm:space-y-2 animate-fadeIn shadow-inner">
                   <h2 className="text-xl sm:text-2xl md:text-3xl lg:text-4xl font-black text-slate-900 leading-tight break-words">
                     {currentGuest.name}
@@ -1135,7 +1337,7 @@ export default function App() {
               )}
 
               {/* RSVP Section */}
-              {currentGuest && (
+              {(currentGuest || isAddingNewGuest) && (
                 <div className="bg-blue-50/80 border-2 border-blue-200 rounded-2xl p-4 sm:p-5 md:p-6 shadow-inner space-y-4 sm:space-y-5 animate-fadeIn">
                   <div className="flex items-center gap-2 text-blue-950 text-[11px] sm:text-xs font-bold uppercase tracking-wider">
                     <UserCheck className="w-4 h-4 sm:w-5 sm:h-5 text-blue-600 shrink-0" /> Xác Nhận Tham Gia

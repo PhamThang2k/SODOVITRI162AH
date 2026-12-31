@@ -212,6 +212,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
     }
 
     const body = await readJsonBody(req);
+    const mode = body.mode === 'append' ? 'append' : 'update';
     const rsvp = typeof body.rsvp === 'string' ? body.rsvp.trim() : '';
     if (rsvp !== 'yes' && rsvp !== 'no') {
       sendJson(res, 400, {
@@ -221,8 +222,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
       return;
     }
 
-    const rowNumber = Number(body.rowNumber);
-    if (!Number.isInteger(rowNumber) || rowNumber < 2) {
+    const rawRow = Number(body.rowNumber);
+    const rowNumber = mode === 'append' ? 0 : rawRow;
+    if (mode === 'update' && (!Number.isInteger(rowNumber) || rowNumber < 2)) {
       sendJson(res, 400, {
         ok: false,
         error: 'Số dòng đại biểu (rowNumber) không hợp lệ.',
@@ -232,6 +234,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
 
     const guestName = typeof body.guestName === 'string' ? body.guestName.trim() : '';
     const fullName = typeof body.fullName === 'string' ? body.fullName.trim() : '';
+    const guestUnit = typeof body.guestUnit === 'string' ? body.guestUnit.trim() : '';
     if (!guestName || guestName.length > 300) {
       sendJson(res, 400, {
         ok: false,
@@ -239,10 +242,24 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
       });
       return;
     }
+    if (mode === 'append' && (guestName.match(/\p{L}/gu) || []).length < 2) {
+      sendJson(res, 400, {
+        ok: false,
+        error: 'Vui lòng nhập đầy đủ họ và tên đại biểu.',
+      });
+      return;
+    }
     if (fullName.length > 300) {
       sendJson(res, 400, {
         ok: false,
         error: 'Họ tên đại biểu quá dài.',
+      });
+      return;
+    }
+    if (guestUnit.length > 250) {
+      sendJson(res, 400, {
+        ok: false,
+        error: 'Tên đơn vị / chức vụ tối đa 250 ký tự.',
       });
       return;
     }
@@ -279,11 +296,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
         },
         body: JSON.stringify({
           secret: scriptSecret,
+          mode,
           spreadsheetId,
           sheetTitle,
           rowNumber,
           guestName,
           fullName,
+          guestUnit,
           rsvp,
           lateMinutes,
           note,
@@ -318,6 +337,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
       sendJson(res, 200, {
         ok: true,
         configured: true,
+        mode,
         rowNumber: typeof parsed.rowNumber === 'number' ? parsed.rowNumber : rowNumber,
         sheetTitle: typeof parsed.sheetTitle === 'string' ? parsed.sheetTitle : sheetTitle,
         rsvp,
