@@ -714,8 +714,8 @@ function isSectionOrCountHeading(rawText: string): boolean {
   const trimmed = rawText.replace(/\s+/g, ' ').trim();
   if (!trimmed) return true;
 
-  // Starts with Roman numeral section numbering (e.g. "I. KHU VỰC 1...", "II) ...")
-  if (/^[IVXLCDM]+\s*[.)]\s+/i.test(trimmed)) return true;
+  // Starts with uppercase Roman numeral section numbering (e.g. "I. KHU VỰC 1...", "VI. KHÁCH MỜI BỔ SUNG:")
+  if (/^[IVXLCDM]+\s*[.)]\s+/.test(trimmed)) return true;
 
   // Contains colon followed by number (e.g. "TP. HÀ NỘI: 36 ĐẠI BIỂU", "Cơ quan Trung ương: 02")
   if (/:\s*\d+/.test(trimmed)) return true;
@@ -730,9 +730,11 @@ function isSectionOrCountHeading(rawText: string): boolean {
   if (/:\s*$/.test(trimmed)) return true;
 
   // Ends with standalone count digits like "Cơ quan Trung ương 02"
-  // (but allow unit/room numbers such as "Phòng 1", "Lữ đoàn 162", "Vùng 4")
+  // (but allow explicit "Tên - Chức vụ/Đơn vị" entries and unit/room numbers such as "Phòng 1", "Lữ đoàn 162", "Vùng 4")
+  const hasExplicitDashSeparator = /^.+?\s+[-–—]\s+.+$/.test(trimmed);
   const norm = normalizeHeader(trimmed);
   if (
+    !hasExplicitDashSeparator &&
     !norm.startsWith('dai dien') &&
     !norm.startsWith('dong chi') &&
     !norm.startsWith('d c') &&
@@ -1089,11 +1091,13 @@ function parseNonEmptySheetRows(rows: string[][]): LoadedSheetData {
       columnMap.rankIdx !== -1 ? String(row[columnMap.rankIdx] ?? '').trim() : '';
     const rawName = String(row[columnMap.nameIdx] ?? '').trim();
 
-    // Track section/region heading (e.g. "I. KHU VỰC 1: 106 ĐẠI BIỂU (...)" -> "I. KHU VỰC 1")
-    if (rawName && /^[IVXLCDM]+\s*[.)]\s+/i.test(rawName)) {
+    // Track uppercase Roman-numeral region heading (e.g. "I. KHU VỰC 1: ...", "VI. KHÁCH MỜI BỔ SUNG:")
+    // Case-sensitive so sub-headings like "c) VŨNG TÀU: 08 ĐẠI BIỂU" remain inside IV. KHU VỰC 4
+    if (rawName && /^[IVXLCDM]+\s*[.)]\s+/.test(rawName)) {
       const normHeading = normalizeHeader(rawName);
       if (
         normHeading.includes('khu vuc') ||
+        normHeading.includes('khach moi bo sung') ||
         rawName.includes(':') ||
         /\d+\s*(đại biểu|khách|người)/i.test(rawName)
       ) {
@@ -1122,6 +1126,18 @@ function parseNonEmptySheetRows(rows: string[][]): LoadedSheetData {
         ? String(row[columnMap.inviteLevelIdx] ?? '').replace(/[\r\n]+/g, ' ').replace(/\s+/g, ' ').trim()
         : '';
 
+    const yesRaw = columnMap.yesIdx !== -1 ? String(row[columnMap.yesIdx] ?? '').trim() : '';
+    const noRaw = columnMap.noIdx !== -1 ? String(row[columnMap.noIdx] ?? '').trim() : '';
+    const lateRaw = columnMap.lateIdx !== -1 ? String(row[columnMap.lateIdx] ?? '').trim() : '';
+    const note = columnMap.noteIdx !== -1 ? String(row[columnMap.noteIdx] ?? '').trim() : '';
+    const updatedAt =
+      columnMap.updatedAtIdx !== -1 ? String(row[columnMap.updatedAtIdx] ?? '').trim() : '';
+
+    const hasNumericStt =
+      columnMap.nameIdx > 0 && /^\d+$/.test(String(row[0] ?? '').trim());
+    const hasConfirmedGuestSignal =
+      hasNumericStt || Boolean(inviteLevel) || isTruthyMark(yesRaw) || isTruthyMark(noRaw);
+
     const { titlePart } = splitNameAndTitle(rawName);
     const mergedTitle = (() => {
       const cleanSheetTitle = sheetTitleCol.replace(/\s*,\s*/g, ', ').trim();
@@ -1135,20 +1151,22 @@ function parseNonEmptySheetRows(rows: string[][]): LoadedSheetData {
       return titlePart || cleanSheetTitle;
     })();
 
-    const fullName = cleanAndValidateGuestName(
+    let fullName = cleanAndValidateGuestName(
       rawName,
       Boolean(rawSalutation || rawRank || mergedTitle || unit)
     );
+    if (!fullName && hasConfirmedGuestSignal && rawName) {
+      const candidate = stripJobTitleFromName(
+        rawName.replace(/[\r\n]+/g, ' ').replace(/^\d+\s*[.)]\s+/, '').trim()
+      );
+      const letterCount = (candidate.match(/\p{L}/gu) || []).length;
+      if (letterCount >= 2 && !BLOCKED_EXACT_NAMES.has(normalizeHeader(candidate))) {
+        fullName = candidate;
+      }
+    }
     if (!fullName) continue;
 
     const name = formatGuestDisplayName(rawSalutation, rawRank, fullName);
-
-    const yesRaw = columnMap.yesIdx !== -1 ? String(row[columnMap.yesIdx] ?? '').trim() : '';
-    const noRaw = columnMap.noIdx !== -1 ? String(row[columnMap.noIdx] ?? '').trim() : '';
-    const lateRaw = columnMap.lateIdx !== -1 ? String(row[columnMap.lateIdx] ?? '').trim() : '';
-    const note = columnMap.noteIdx !== -1 ? String(row[columnMap.noteIdx] ?? '').trim() : '';
-    const updatedAt =
-      columnMap.updatedAtIdx !== -1 ? String(row[columnMap.updatedAtIdx] ?? '').trim() : '';
 
     let rsvp: 'yes' | 'no' | 'pending' = 'pending';
     if (isTruthyMark(yesRaw)) {
